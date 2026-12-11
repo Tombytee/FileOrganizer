@@ -1,0 +1,63 @@
+name: Build and release
+
+# Every push to the main branch builds the installer. If the number in the VERSION file has no release yet,
+# a new GitHub Release "v<VERSION>" is created with FileOrganizer-Setup.exe attached. Installed copies of the
+# app find that release and update themselves.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(tr -d ' \r\n' < VERSION)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$VERSION already exists - building only."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 nsis
+
+      - name: Build installer
+        run: UPDATE_REPO="${{ github.repository }}" sh build.sh
+
+      - name: Check that the tests still compile
+        run: |
+          x86_64-w64-mingw32-g++-posix -std=c++17 -DUNICODE -D_UNICODE -static src/engine.cpp tests/test_engine.cpp -o /tmp/test_engine.exe
+          x86_64-w64-mingw32-g++-posix -std=c++17 -municode -DUNICODE -D_UNICODE -static src/updater.cpp tests/test_updater.cpp -o /tmp/test_updater.exe -lwinhttp -lbcrypt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileOrganizer-Setup
+          path: |
+            dist/FileOrganizer-Setup.exe
+            dist/FileOrganizer-Setup.exe.sha256
+
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then NOTES="--notes-file notes.md"; else NOTES="--generate-notes"; fi
+          gh release create "v$VERSION" dist/FileOrganizer-Setup.exe dist/FileOrganizer-Setup.exe.sha256 \
+            --target "$GITHUB_SHA" --title "File Organizer $VERSION" $NOTES
