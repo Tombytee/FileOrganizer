@@ -1,0 +1,39 @@
+# File Organizer
+
+A small, fast Windows app that sorts the files in a folder into category folders (Images, Videos, Music, Documents,
+Software, Archives, Web Files, Code, Fonts, Design Files, Others). It never deletes or overwrites anything, asks before
+moving, and can undo its last run. Windows 10/11, 64-bit. Works offline; the only network use is checking GitHub for updates.
+
+**Install:** download `FileOrganizer-Setup.exe` from the [Releases](../../releases/latest) page and run it. No administrator rights needed.
+Windows may show "Windows protected your PC" because the installer is not code-signed: choose *More info > Run anyway*.
+
+Use it: Select Folder (or drag a folder in, or right-click a folder in Explorer) > Organize Now > review > Move files.
+On Windows 11 the Explorer entry is under "Show more options".
+
+## Updates
+The app checks this repository's latest release when it starts (and when you click **Check for updates**), downloads the
+installer, checks its SHA-256 against `FileOrganizer-Setup.exe.sha256`, and installs it when you close the app.
+To turn off the automatic check, set the registry value `HKCU\Software\FileOrganizer\AutoUpdate` (DWORD) to `0`.
+The repository must be **public** for updates to work.
+
+## Publishing a new version (maintainer)
+1. Change the number in `VERSION` (for example `1.3.0`) and add a `## 1.3.0` section at the top of `CHANGELOG.md`.
+2. Commit and push (or upload the files on github.com). The **Build and release** workflow in the Actions tab builds the installer
+   and creates the release `v1.3.0` with `FileOrganizer-Setup.exe` and its checksum.
+3. Every installed copy with an older version updates itself.
+If `VERSION` is not changed, the workflow only builds (the installer is available as a workflow artifact) and no release is made.
+
+## Build locally (Linux or WSL)
+`sudo apt install g++-mingw-w64-x86-64 nsis`, then `UPDATE_REPO=owner/name sh build.sh`. The installer is written to `dist/`.
+Tests: `tests/run.sh` and `tests/run_updater.sh` (need `wine`).
+
+## Layout
+`src/engine.cpp` file handling and extension lists - `src/updater.cpp` update check - `src/main.cpp` interface -
+`installer/installer.nsi` installer - `.github/workflows/release.yml` release automation.
+
+## Safety notes
+Only files directly inside the chosen folder are touched. Windows, Program Files, ProgramData and AppData are protected.
+Updates are downloaded over HTTPS from this repository only and verified by checksum; the checksum comes from the same
+release, so protect your GitHub account with two-factor authentication.
+
+License: MIT
