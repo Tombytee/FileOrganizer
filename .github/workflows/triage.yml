@@ -1,0 +1,34 @@
+name: Triage issues
+
+# Labels every new issue by its [Bug] / [Suggestion] / [Question] prefix, and marks reports sent from inside the app.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Add labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          label() {
+            gh label create "$1" --color "$2" --description "$3" 2>/dev/null || true
+            gh issue edit "$NUMBER" --add-label "$1"
+          }
+          case "$TITLE" in
+            "[Bug]"*)        label bug d73a4a "Something isn't working" ;;
+            "[Suggestion]"*) label enhancement a2eeef "New feature or request" ;;
+            "[Question]"*)   label question d876e3 "Further information is requested" ;;
+          esac
+          case "$BODY" in
+            *"sent from the app"*) label from-app 0e8a16 "Sent with the in-app Feedback button" ;;
+          esac
