@@ -37,12 +37,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 nsis
 
       - name: Build installer
+        env:
+          FEEDBACK_EMAIL: ${{ vars.FEEDBACK_EMAIL }}   # optional repository variable, see README
         run: UPDATE_REPO="${{ github.repository }}" sh build.sh
 
       - name: Check that the tests still compile
         run: |
           x86_64-w64-mingw32-g++-posix -std=c++17 -DUNICODE -D_UNICODE -static src/engine.cpp tests/test_engine.cpp -o /tmp/test_engine.exe
           x86_64-w64-mingw32-g++-posix -std=c++17 -municode -DUNICODE -D_UNICODE -static src/updater.cpp tests/test_updater.cpp -o /tmp/test_updater.exe -lwinhttp -lbcrypt
+          x86_64-w64-mingw32-g++-posix -std=c++17 -DUNICODE -D_UNICODE -static src/feedback.cpp tests/test_feedback.cpp -o /tmp/test_feedback.exe
 
       - uses: actions/upload-artifact@v4
         with:
