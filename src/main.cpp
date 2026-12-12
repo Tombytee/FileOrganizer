@@ -1,6 +1,7 @@
 // File Organizer - Win32 + GDI+ user interface. Custom drawn, no runtime dependencies.
 #include "engine.h"
 #include "updater.h"
+#include "feedback.h"
 #include "version.h"
 #include <windowsx.h>
 #include <objidl.h>
@@ -25,8 +26,9 @@ static const wchar_t* kClass = L"FileOrganizerMainWindow";
 static const wchar_t* kRegKey = L"Software\\FileOrganizer";
 
 // ------------------------------------------------------------------ state
-enum class View { Main, Confirm, Working, Summary, Message };
-enum Id { None, BtnTheme, BtnSelect, ChkShortcuts, ChkMonth, BtnRefresh, BtnOpen, BtnUndo, BtnOrganize, BtnCancel, BtnConfirm, BtnStop, BtnDone, BtnUpdate };
+enum class View { Main, Confirm, Working, Summary, Message, Feedback, Sent };
+enum Id { None, BtnTheme, BtnSelect, ChkShortcuts, ChkMonth, BtnRefresh, BtnOpen, BtnUndo, BtnOrganize, BtnCancel, BtnConfirm, BtnStop, BtnDone, BtnUpdate,
+           BtnFeedback, BtnType0, BtnType1, BtnType2, BtnType3, ChkDiag, BtnSend, BtnCopy, BtnIssues, BtnEmail, BtnReport, BtnReopen };
 
 struct Hit { Id id; RectF r; bool enabled; };
 
@@ -55,7 +57,7 @@ static struct App {
     // ui
     std::vector<Hit> hits;
     Id hot = None, pressed = None, focus = None;
-    float hover[16] = {};
+    float hover[32] = {};
     float modal = 0, shownProgress = 0;
     ULONGLONG openedAt = 0;
     int scroll = 0, scrollMax = 0, filter = 0;
@@ -65,7 +67,18 @@ static struct App {
     enum class Upd { Idle, Checking, Downloading, Ready } upd = Upd::Idle;
     wstring updVersion, updPath;
     bool relaunch = false, ending = false;
+    // feedback
+    int fbType = 0, sentKind = 0;      // sentKind: 0 GitHub opened, 1 email opened, 2 browser failed, 3 no repository configured
+    bool fbDiag = true, hasRun = false, sentCut = false;
+    wstring sentUrl;
+    ULONGLONG copiedUntil = 0;
 } app;
+static HWND gEdit = nullptr;
+static WNDPROC gEditOrig = nullptr;
+static HFONT gEditFont = nullptr;
+static HBRUSH gEditBrush = nullptr;
+static bool gEditBrushDark = false;
+#define WM_SENDKEY (WM_APP + 6)
 
 struct UpdMsg { int kind; bool manual; wstring text; wstring path; };   // kind: 0 up to date, 1 error, 2 downloading, 3 ready
 
@@ -314,6 +327,88 @@ static void LaunchInstaller() {
     }
 }
 
+// ------------------------------------------------------------------ feedback
+static wstring EditText() {
+    if (!gEdit) return L"";
+    int n = GetWindowTextLengthW(gEdit);
+    wstring s(n + 1, L'\0');
+    GetWindowTextW(gEdit, &s[0], n + 1);
+    s.resize(n);
+    return s;
+}
+static void SaveDraft() { if (gEdit) RegSetStr(L"FeedbackDraft", EditText()); }
+static wstring WindowsText() {
+    OSVERSIONINFOW vi{};
+    vi.dwOSVersionInfoSize = sizeof vi;
+    using Fn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    Fn fn = nt ? (Fn)(void*)GetProcAddress(nt, "RtlGetVersion") : nullptr;
+    if (fn) fn(&vi);
+    wstring name = vi.dwMajorVersion >= 10 ? (vi.dwBuildNumber >= 22000 ? L"Windows 11" : L"Windows 10")
+                                           : L"Windows " + std::to_wstring(vi.dwMajorVersion) + L"." + std::to_wstring(vi.dwMinorVersion);
+    return name + L" (build " + std::to_wstring(vi.dwBuildNumber) + L"), 64-bit";
+}
+static fb::Env BuildEnv() {
+    fb::Env e;
+    e.version = APP_VERSION;
+    e.windows = WindowsText();
+    e.dark = app.dark;
+    e.byMonth = app.opt.byMonth;
+    e.shortcuts = app.opt.includeShortcuts;
+    if (app.hasRun) {
+        e.moved = app.result.moved;
+        e.skipped = app.result.skipped;
+        e.failed = app.result.failed;
+        for (const auto& en : app.result.entries)
+            if (en.status == fo::Status::Failed) e.problems.push_back(en.detail);   // reasons only; file names are never included
+    }
+    return e;
+}
+static bool CopyToClipboard(const wstring& text) {
+    wstring t;
+    for (wchar_t c : text) { if (c == L'\n') t += L'\r'; t += c; }
+    if (!OpenClipboard(app.hwnd)) return false;
+    EmptyClipboard();
+    bool ok = false;
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * sizeof(wchar_t));
+    if (h) {
+        if (void* p = GlobalLock(h)) {
+            memcpy(p, t.c_str(), (t.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(h);
+            ok = SetClipboardData(CF_UNICODETEXT, h) != nullptr;
+        }
+        if (!ok) GlobalFree(h);
+    }
+    CloseClipboard();
+    return ok;
+}
+static bool OpenUrl(const wstring& url) {
+    return (INT_PTR)ShellExecuteW(app.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
+static bool CanSend() { return fb::Clean(EditText()).size() >= 5; }
+static void OpenFeedback(int type) {
+    if (type >= 0) app.fbType = type;
+    Open(View::Feedback);
+}
+// The report is always copied first, so it survives a closed browser, a long text or a lost connection.
+static void SendReport(bool email) {
+    wstring msg = fb::Clean(EditText());
+    if (msg.size() < 5) return;
+    wstring diag = app.fbDiag ? fb::Diagnostics(BuildEnv()) : L"";
+    CopyToClipboard(fb::FullReport(app.fbType, msg, diag));
+    wstring repo = UPDATE_REPO, mail = FEEDBACK_EMAIL;
+    bool cut = false;
+    wstring url = email ? fb::MailtoUrl(mail, app.fbType, msg, diag, cut) : repo.empty() ? L"" : fb::IssueUrl(repo, app.fbType, msg, diag, cut);
+    app.sentUrl = url;
+    app.sentCut = cut;
+    app.sentKind = url.empty() ? 3 : OpenUrl(url) ? (email ? 1 : 0) : 2;
+    if (app.sentKind <= 1) {   // handed over: the draft is no longer needed
+        SetWindowTextW(gEdit, L"");
+        RegSetStr(L"FeedbackDraft", L"");
+    }
+    Open(View::Sent);
+}
+
 static void Act(Id id) {
     switch (id) {
     case BtnTheme: app.dark = !app.dark; RegSet(L"Dark", app.dark); SendMessageW(app.hwnd, WM_APP + 9, 0, 0); break;
@@ -324,7 +419,22 @@ static void Act(Id id) {
     case BtnOpen: ShellExecuteW(app.hwnd, L"explore", app.folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case BtnOrganize: app.undoMode = false; Open(View::Confirm); break;
     case BtnUndo: FindLastJournal(); if (!app.undoJournal.empty()) { app.undoMode = true; Open(View::Confirm); } break;
-    case BtnCancel: Open(View::Main); break;
+    case BtnCancel: SaveDraft(); Open(View::Main); break;
+    case BtnFeedback: OpenFeedback(-1); break;
+    case BtnReport: OpenFeedback(fb::Bug); break;
+    case BtnType0: case BtnType1: case BtnType2: case BtnType3: app.fbType = id - BtnType0; break;
+    case ChkDiag: app.fbDiag = !app.fbDiag; RegSet(L"FeedbackDiag", app.fbDiag); break;
+    case BtnSend: SendReport(false); break;
+    case BtnEmail: SendReport(true); break;
+    case BtnCopy:
+        if (CanSend()) {
+            CopyToClipboard(fb::FullReport(app.fbType, EditText(), app.fbDiag ? fb::Diagnostics(BuildEnv()) : L""));
+            app.copiedUntil = GetTickCount64() + 2000;
+            Animate();
+        }
+        break;
+    case BtnIssues: if (wstring(UPDATE_REPO).size()) OpenUrl(fb::IssuesListUrl(UPDATE_REPO)); break;
+    case BtnReopen: if (!app.sentUrl.empty()) OpenUrl(app.sentUrl); break;
     case BtnConfirm:
         // a double-click on "Organize Now" must not also confirm the dialog
         if (GetTickCount64() - app.openedAt > GetDoubleClickTime()) StartWork();
@@ -436,13 +546,14 @@ static void DrawMain(Graphics& g, float W, float H) {
     Fill(g, RectF(m, 20, 40, 40), 10, t.accent);
     FolderIcon(g, m + 9, 29, 0.92f, t.onAccent);
     Text(g, L"File Organizer", RectF(m + 52, 17, 400, 28), 20, t.text, true);
-    Text(g, L"Sort a folder into categories. Nothing is deleted.", RectF(m + 52, 44, w - 52 - 300, 20), 13, t.muted);
+    Text(g, L"Sort a folder into categories. Nothing is deleted.", RectF(m + 52, 44, W - m - 112 - 10 - 156 - 10 - 92 - 12 - (m + 52), 20), 13, t.muted);
     Text(g, L"v" APP_VERSION, RectF(m + 52 + 150, 22, 80, 24), 12, t.muted);
     {
         bool ready = app.upd == App::Upd::Ready;
         wstring label = app.upd == App::Upd::Checking ? L"Checking\x2026" : app.upd == App::Upd::Downloading ? L"Downloading " + app.updVersion + L"\x2026" :
                         ready ? L"Install update " + app.updVersion : L"Check for updates";
-        Button(g, BtnUpdate, RectF(W - m - 112 - 10 - 176, 24, 176, 32), label, ready, app.upd == App::Upd::Idle || ready);
+        Button(g, BtnUpdate, RectF(W - m - 112 - 10 - 156, 24, 156, 32), label, ready, app.upd == App::Upd::Idle || ready);
+        Button(g, BtnFeedback, RectF(W - m - 112 - 10 - 156 - 10 - 92, 24, 92, 32), L"Feedback", false);
     }
     Button(g, BtnTheme, RectF(W - m - 112, 24, 112, 32), app.dark ? L"Light mode" : L"Dark mode", false);
 
@@ -522,6 +633,16 @@ static void DrawMain(Graphics& g, float W, float H) {
     Button(g, BtnOrganize, RectF(W - m - 184, H - footer + 18, 184, 40), L"Organize Now", true, ready && sum.move > 0);
 }
 
+struct FbGeometry { RectF dlg, box, edit; };
+static FbGeometry FbGeom(float W, float H, float ease) {
+    float mw = 560, mh = std::min(540.0f, H - 40);
+    FbGeometry f;
+    f.dlg = RectF((W - mw) / 2, (H - mh) / 2 + (1 - ease) * 18, mw, mh);
+    f.box = RectF(f.dlg.X + 28, f.dlg.Y + 22 + 150, mw - 56, 150);
+    f.edit = RectF(f.box.X + 8, f.box.Y + 8, f.box.Width - 16, f.box.Height - 16);
+    return f;
+}
+
 static void DrawModal(Graphics& g, float W, float H) {
     Theme t = T();
     float ease = 1 - (1 - app.modal) * (1 - app.modal);
@@ -529,7 +650,7 @@ static void DrawModal(Graphics& g, float W, float H) {
     g.FillRectangle(&shade, 0.0f, 0.0f, W, H);
     app.hits.clear();
 
-    float mw = 560, mh = app.view == View::Summary ? std::min(540.0f, H - 40) : app.view == View::Working ? 230 : app.view == View::Message ? 220 : app.undoMode ? 270 : 500;
+    float mw = 560, mh = app.view == View::Summary ? std::min(540.0f, H - 40) : app.view == View::Working ? 230 : app.view == View::Message ? 220 : app.view == View::Feedback ? std::min(540.0f, H - 40) : app.view == View::Sent ? 340 : app.undoMode ? 270 : 500;
     RectF r((W - mw) / 2, (H - mh) / 2 + (1 - ease) * 18, mw, mh);
     Fill(g, r, 12, t.card);
     Stroke(g, r, 12, t.border);
@@ -567,6 +688,76 @@ static void DrawModal(Graphics& g, float W, float H) {
         Text(g, Num(s.skip) + L" will stay put. Nothing is deleted or overwritten.", RectF(x, ny + 42, iw, 20), 12.5f, t.muted);
         Button(g, BtnCancel, RectF(r.X + mw - 292, by, 120, 36), L"Cancel", false);
         Button(g, BtnConfirm, RectF(r.X + mw - 160, by, 132, 36), L"Move files", true);
+    } else if (app.view == View::Feedback) {
+        FbGeometry G = FbGeom(W, H, ease);
+        Text(g, L"Send feedback", RectF(x, y, iw, 30), 19, t.text, true);
+        Text(g, L"Found a bug, have an idea, or a question? It reaches the developer as a GitHub issue.", RectF(x, y + 34, iw, 40), 13, t.muted, false, Left, StringTrimmingEllipsisWord, true);
+        const wchar_t* names[] = { L"Bug", L"Suggestion", L"Question", L"Other" };
+        float cw = (iw - 24) / 4;
+        for (int i = 0; i < 4; ++i) {
+            Id id = (Id)(BtnType0 + i);
+            RectF c(x + i * (cw + 8), y + 84, cw, 34);
+            bool sel = app.fbType == i;
+            Fill(g, c, 6, sel ? t.accent : Mix(t.card, t.hotFill, app.hover[id]));
+            if (!sel) Stroke(g, c, 6, t.border);
+            if (app.focus == id) Stroke(g, RectF(c.X - 3, c.Y - 3, c.Width + 6, c.Height + 6), 8, t.text, 1.5f);
+            Text(g, names[i], c, 14, sel ? t.onAccent : t.text, sel, Center);
+            app.hits.push_back({ id, c, true });
+        }
+        Text(g, L"Your message", RectF(x, y + 126, 200, 20), 12, t.muted, true);
+        Text(g, Num(GetWindowTextLengthW(gEdit)) + L" / 4,000", RectF(x + iw - 150, y + 126, 150, 20), 12, t.muted, false, Right);
+        Fill(g, G.box, 8, t.bg);
+        Stroke(g, G.box, 8, t.border);
+        RectF cb(x, y + 318, 18, 18);
+        if (app.fbDiag) {
+            Fill(g, cb, 4, t.accent);
+            Pen tick(t.onAccent, 2);
+            PointF pts[] = { {cb.X + 4, cb.Y + 9}, {cb.X + 7.5f, cb.Y + 12.5f}, {cb.X + 14, cb.Y + 5.5f} };
+            g.DrawLines(&tick, pts, 3);
+        } else Stroke(g, cb, 4, Mix(t.muted, t.card, 0.3f), 1.5f);
+        if (app.focus == ChkDiag) Stroke(g, RectF(cb.X - 3, cb.Y - 3, 24, 24), 6, t.text, 1.5f);
+        Text(g, L"Include technical details (app and Windows version, settings, counts from the last run). Never file names or folders.",
+             RectF(x + 28, y + 314, iw - 28, 40), 12.5f, t.text, false, Left, StringTrimmingEllipsisWord, true);
+        app.hits.push_back({ ChkDiag, RectF(x, y + 312, iw, 44), true });
+        Text(g, L"You review the report on GitHub before anything is posted.", RectF(x, y + 362, iw, 20), 12.5f, t.muted);
+        bool ok = CanSend();
+        auto link = [&](Id id, RectF rc, const wchar_t* s, bool en) {
+            Text(g, s, rc, 13, en ? Mix(t.accent, t.accentHot, app.hover[id]) : t.muted, false, Left);
+            app.hits.push_back({ id, rc, en });
+        };
+        link(BtnIssues, RectF(x, y + 386, 170, 20), L"Browse existing issues", wstring(UPDATE_REPO).size() > 0);
+        if (wstring(FEEDBACK_EMAIL).size()) link(BtnEmail, RectF(x + 190, y + 386, 200, 20), L"Send by email instead", ok);
+        Button(g, BtnCancel, RectF(r.X + mw - 28 - 170 - 10 - 120 - 10 - 100, by, 100, 36), L"Cancel", false);
+        Button(g, BtnCopy, RectF(r.X + mw - 28 - 170 - 10 - 120, by, 120, 36), GetTickCount64() < app.copiedUntil ? L"Copied!" : L"Copy report", false, ok);
+        Button(g, BtnSend, RectF(r.X + mw - 28 - 170, by, 170, 36), L"Send on GitHub", true, ok);
+        if (!ok) Text(g, L"Write a few words to enable sending.", RectF(x, by - 22, iw, 18), 12, t.muted);
+    } else if (app.view == View::Sent) {
+        int k = app.sentKind;
+        Text(g, k == 0 ? L"Almost done: finish on GitHub" : k == 1 ? L"Almost done: send the email" : k == 2 ? L"Couldn't open your browser" : L"Report copied",
+             RectF(x, y, iw, 30), 19, t.text, true);
+        std::vector<wstring> steps;
+        if (k == 0) {
+            steps = { L"Your browser opened a page with the report already filled in.",
+                      L"Click the green \"Submit new issue\" button. This needs a free GitHub account.",
+                      app.sentCut ? L"Your message was long, so the page may show a shortened version. Press Ctrl+V to paste the full text."
+                                  : L"Page looks empty? Click the text box and press Ctrl+V. A copy is on your clipboard." };
+        } else if (k == 1) {
+            steps = { L"Your email app opened with the report filled in.", L"Press Send there.",
+                      L"Nothing opened? Paste the report with Ctrl+V. A copy is on your clipboard." };
+        } else if (k == 2) {
+            steps = { L"The report is on your clipboard and your draft is kept.", L"Open your browser, go to the project's Issues page on GitHub, click New issue and press Ctrl+V." };
+        } else {
+            steps = { L"This build is not linked to a GitHub project, so nothing was opened.", L"The report is on your clipboard. Press Ctrl+V to paste it where you want to send it." };
+        }
+        float sy = y + 52;
+        for (size_t i = 0; i < steps.size(); ++i) {
+            Fill(g, RectF(x, sy + 2, 24, 24), 12, Rgb(0x0067c0, app.dark ? 70 : 30));
+            Text(g, std::to_wstring(i + 1), RectF(x, sy + 2, 24, 24), 13, t.accent, true, Center);
+            Text(g, steps[i], RectF(x + 36, sy, iw - 36, 44), 13.5f, t.text, false, Left, StringTrimmingEllipsisWord, true);
+            sy += 56;
+        }
+        if (k <= 1) Button(g, BtnReopen, RectF(r.X + mw - 28 - 132 - 10 - 130, by, 130, 36), k == 0 ? L"Open page again" : L"Open email again", false);
+        Button(g, BtnCancel, RectF(r.X + mw - 28 - 132, by, 132, 36), L"Close", true);
     } else if (app.view == View::Working) {
         size_t done = app.done, total = app.total;
         Text(g, app.undoMode ? L"Restoring files\x2026" : L"Organizing files\x2026", RectF(x, y, iw, 30), 19, t.text, true);
@@ -619,8 +810,48 @@ static void DrawModal(Graphics& g, float W, float H) {
             float th = std::max(24.0f, list.Height * list.Height / (rows.size() * rh));
             Fill(g, RectF(list.X + list.Width - 8, list.Y + 3 + (list.Height - 6 - th) * app.scroll / app.scrollMax, 4, th), 2, t.muted);
         }
+        if (res.failed) Button(g, BtnReport, RectF(x, by, 150, 36), L"Report a problem", false);
         Button(g, BtnOpen, RectF(r.X + mw - 292, by, 120, 36), L"Open folder", false, !app.undoMode);
         Button(g, BtnDone, RectF(r.X + mw - 160, by, 132, 36), L"Done", true);
+    }
+}
+
+static LRESULT CALLBACK EditProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    switch (msg) {
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) { PostMessageW(app.hwnd, WM_KEYDOWN, VK_ESCAPE, 0); return 0; }
+        if (wp == VK_TAB) { SetFocus(app.hwnd); PostMessageW(app.hwnd, WM_KEYDOWN, VK_TAB, 0); return 0; }
+        if (wp == 'A' && ctrl) { SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
+        if (wp == VK_RETURN && ctrl) { PostMessageW(app.hwnd, WM_SENDKEY, 0, 0); return 0; }
+        break;
+    case WM_CHAR:
+        if (wp == L'\t' || wp == 27 || (wp == L'\n' && ctrl)) return 0;   // no beeps for keys handled above
+        break;
+    }
+    return CallWindowProcW(gEditOrig, h, msg, wp, lp);
+}
+static void UpdateEditFont() {
+    HFONT f = CreateFontW(-(int)(14 * app.scale + 0.5f), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    SendMessageW(gEdit, WM_SETFONT, (WPARAM)f, TRUE);
+    if (gEditFont) DeleteObject(gEditFont);
+    gEditFont = f;
+}
+// The text box is a real Windows edit control placed over the drawn dialog, shown only once the dialog has finished opening.
+static void SyncEdit() {
+    if (!gEdit) return;
+    if (app.view == View::Feedback && app.modal >= 1.0f) {
+        RECT rc;
+        GetClientRect(app.hwnd, &rc);
+        RectF e = FbGeom(rc.right / app.scale, rc.bottom / app.scale, 1.0f).edit;
+        int x = (int)(e.X * app.scale), y = (int)(e.Y * app.scale), w = (int)(e.Width * app.scale), h = (int)(e.Height * app.scale);
+        bool first = !IsWindowVisible(gEdit);
+        SetWindowPos(gEdit, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (first) SetFocus(gEdit);
+    } else if (IsWindowVisible(gEdit)) {
+        bool had = GetFocus() == gEdit;
+        ShowWindow(gEdit, SW_HIDE);
+        if (had) SetFocus(app.hwnd);
     }
 }
 
@@ -679,6 +910,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd, &rc);
         if (rc.right > 0 && rc.bottom > 0) Paint(dc, rc.right, rc.bottom);
         EndPaint(hwnd, &ps);
+        SyncEdit();
         return 0;
     }
     case WM_ERASEBKGND: return 1;
@@ -693,6 +925,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case 0x02E0: { // WM_DPICHANGED
         app.scale = HIWORD(wp) / 96.0f;
+        if (gEdit) UpdateEditFont();
         RECT* r = (RECT*)lp;
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         Redraw();
@@ -700,8 +933,9 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP + 9: ApplyTitleBar(); return 0;
     case WM_TIMER: {
+        if (wp == 2) { KillTimer(hwnd, 2); SaveDraft(); return 0; }   // typed text is kept if the app is closed
         bool busy = false;
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < 32; ++i) {
             float target = (app.hot == i && i) ? 1.0f : 0.0f;
             float d = target - app.hover[i];
             if (std::fabs(d) > 0.02f && app.anim) { app.hover[i] += d * 0.3f; busy = true; } else app.hover[i] = target;
@@ -712,6 +946,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             app.shownProgress = app.anim ? app.shownProgress + (target - app.shownProgress) * 0.25f : target;
             if (std::fabs(target - app.shownProgress) > 0.003f) busy = true;
         }
+        if (app.view == View::Feedback && GetTickCount64() < app.copiedUntil + 50) busy = true;   // "Copied!" label
         if (!busy) { KillTimer(hwnd, 1); app.animating = false; }
         Redraw();
         return 0;
@@ -752,12 +987,13 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_TAB) MoveFocus(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
         else if ((wp == VK_RETURN || wp == VK_SPACE) && app.focus != None && Enabled(app.focus) && !(lp & (1 << 30))) Act(app.focus);
         else if (wp == VK_ESCAPE) {
-            if (app.view == View::Confirm || app.view == View::Message) Act(BtnCancel);
+            if (app.view == View::Confirm || app.view == View::Message || app.view == View::Feedback || app.view == View::Sent) Act(BtnCancel);
             else if (app.view == View::Working) Act(BtnStop);
             else if (app.view == View::Summary) Act(BtnDone);
         }
         else if (wp == 'O' && GetKeyState(VK_CONTROL) < 0 && app.view == View::Main) Act(BtnSelect);
         else if (wp == VK_F5 && app.view == View::Main) Act(BtnRefresh);
+        else if (wp == VK_F1 && app.view == View::Main) Act(BtnFeedback);
         else if (app.view == View::Summary && (wp == VK_LEFT || wp == VK_RIGHT)) { app.filter = (app.filter + (wp == VK_LEFT ? 2 : 1)) % 3; app.scroll = 0; Redraw(); }
         else if (app.view == View::Summary && (wp == VK_UP || wp == VK_DOWN)) { app.scroll += wp == VK_UP ? -40 : 40; Redraw(); }
         return 0;
@@ -778,6 +1014,24 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_PROGRESS: Animate(); return 0;
+    case WM_SENDKEY: if (app.view == View::Feedback && CanSend()) Act(BtnSend); return 0;
+    case WM_COMMAND:
+        if (LOWORD(wp) == 100 && HIWORD(wp) == EN_CHANGE) { SetTimer(hwnd, 2, 800, nullptr); Redraw(); }
+        return 0;
+    case WM_CTLCOLOREDIT:
+        if ((HWND)lp == gEdit) {
+            Theme t = T();
+            HDC edc = (HDC)wp;
+            SetTextColor(edc, RGB(t.text.GetR(), t.text.GetG(), t.text.GetB()));
+            SetBkColor(edc, RGB(t.bg.GetR(), t.bg.GetG(), t.bg.GetB()));
+            if (!gEditBrush || gEditBrushDark != app.dark) {
+                if (gEditBrush) DeleteObject(gEditBrush);
+                gEditBrush = CreateSolidBrush(RGB(t.bg.GetR(), t.bg.GetG(), t.bg.GetB()));
+                gEditBrushDark = app.dark;
+            }
+            return (LRESULT)gEditBrush;
+        }
+        break;
     case WM_UPDATE: {
         std::unique_ptr<UpdMsg> m((UpdMsg*)lp);
         bool idle = app.view == View::Main;   // never replace a dialog the user is busy with
@@ -799,6 +1053,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         std::unique_ptr<fo::Result> r((fo::Result*)lp);
         if (app.worker.joinable()) app.worker.join();
         app.result = std::move(*r);
+        app.hasRun = true;
         if (app.closeAfter) { DestroyWindow(hwnd); return 0; }
         app.filter = app.result.failed ? 2 : 0;
         FindLastJournal();
@@ -808,6 +1063,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:
         // never kill a move half way: finish the current file, then close
         if (app.view == View::Working) { app.cancel = true; app.closeAfter = true; Redraw(); return 0; }
+        SaveDraft();
         DestroyWindow(hwnd);
         return 0;
     case WM_QUERYENDSESSION: app.cancel = true; return TRUE;
@@ -855,6 +1111,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                                nullptr, nullptr, inst, nullptr);
     if (!app.hwnd) return 1;
     ApplyTitleBar();
+    gEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 0, 0, 10, 10, app.hwnd, (HMENU)100, inst, nullptr);
+    SendMessageW(gEdit, EM_LIMITTEXT, 4000, 0);
+    gEditOrig = (WNDPROC)SetWindowLongPtrW(gEdit, GWLP_WNDPROC, (LONG_PTR)EditProc);
+    UpdateEditFont();
+    SetWindowTextW(gEdit, RegGetStr(L"FeedbackDraft").c_str());   // an unsent draft from last time
+    app.fbDiag = RegGet(kRegKey, L"FeedbackDiag", 1) != 0;
     DragAcceptFiles(app.hwnd, TRUE);
     FindLastJournal();
 

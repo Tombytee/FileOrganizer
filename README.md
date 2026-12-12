@@ -16,6 +16,18 @@ installer, checks its SHA-256 against `FileOrganizer-Setup.exe.sha256`, and inst
 To turn off the automatic check, set the registry value `HKCU\Software\FileOrganizer\AutoUpdate` (DWORD) to `0`.
 The repository must be **public** for updates to work.
 
+## Feedback and bug reports
+Click **Feedback** in the app (or press F1), pick Bug / Suggestion / Question / Other, write a few words and press **Send on GitHub**.
+The report opens on GitHub already filled in; you check it and press "Submit new issue" (a free GitHub account is needed).
+The same text is copied to the clipboard, and an unsent draft is kept if you close the app. After a failed run the summary has a **Report a problem** button.
+"Technical details" (app version, Windows version, the two checkbox settings, counts from the last run, reasons for failures) can be switched off in the dialog.
+File names and folder paths are never included. You can also open an issue on this page directly.
+
+Maintainers: new issues are labelled automatically (`bug`, `enhancement`, `question`, `from-app`). Turn on notifications under
+**Watch > Custom > Issues** so reports reach you, and install the GitHub mobile app for push alerts.
+Optional: add a repository variable `FEEDBACK_EMAIL` (Settings > Secrets and variables > Actions > Variables) to show a
+"Send by email instead" link for people without a GitHub account. The address is public inside the app.
+
 ## Publishing a new version (maintainer)
 1. Change the number in `VERSION` (for example `1.3.0`) and add a `## 1.3.0` section at the top of `CHANGELOG.md`.
 2. Commit and push (or upload the files on github.com). The **Build and release** workflow in the Actions tab builds the installer
@@ -25,10 +37,10 @@ If `VERSION` is not changed, the workflow only builds (the installer is availabl
 
 ## Build locally (Linux or WSL)
 `sudo apt install g++-mingw-w64-x86-64 nsis`, then `UPDATE_REPO=owner/name sh build.sh`. The installer is written to `dist/`.
-Tests: `tests/run.sh` and `tests/run_updater.sh` (need `wine`).
+Tests: `tests/run.sh`, `tests/run_updater.sh` and `tests/run_feedback.sh` (need `wine`).
 
 ## Layout
-`src/engine.cpp` file handling and extension lists - `src/updater.cpp` update check - `src/main.cpp` interface -
+`src/engine.cpp` file handling and extension lists - `src/updater.cpp` update check - `src/feedback.cpp` feedback reports - `src/main.cpp` interface -
 `installer/installer.nsi` installer - `.github/workflows/release.yml` release automation.
 
 ## Safety notes
