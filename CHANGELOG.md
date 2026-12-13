@@ -2,6 +2,15 @@
 
 Add a new "## <version>" section at the top for each release. The GitHub workflow uses it as the release notes.
 
+## 2.0.0
+- **Completely redesigned look:** a sidebar with Organize, Custom rules, History and Settings, cleaner cards, and a bigger, calmer layout.
+- **Review before you move:** "Organize now" opens a list of every file with where it will go. Untick any file you want to leave alone, filter by category, then press Move.
+- **Custom rules:** send files to your own folders with simple lines like `invoice => Invoices` or `*.psd => Photoshop`. Rules apply live and are saved.
+- **History:** see every past run and undo any of them, not just the last one.
+- **Quick pick** buttons for Downloads, Desktop, Documents, Pictures, Videos and Music.
+- **Themes:** follow Windows, or force Light or Dark, plus six accent colours.
+- Shortcuts, month folders and update checks can all be switched in Settings. Keyboard: Ctrl+1 to Ctrl+4 switch pages, Ctrl+O selects a folder, F5 rescans, F1 sends feedback.
+
 ## 1.3.0
 - New **Feedback** button (or press F1): report a bug, suggest an idea or ask a question without leaving the app.
 - Your report opens on GitHub already filled in. You review it and press "Submit new issue". It is also copied to the clipboard, and your draft is kept if you close the app.

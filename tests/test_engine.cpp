@@ -163,7 +163,7 @@ int main() {
     CHECK(!ProtectedReason(appdata).empty());
     CHECK(ProtectedReason(d).empty());
     CHECK(!ScanFolder(Join(base, L"nope"), Options{}).error.empty());
-    Scan forged; forged.folder = L"C:\\Windows"; forged.items.push_back({ L"win.ini", 1, Documents, L"", L"" });
+    Scan forged; forged.folder = L"C:\\Windows"; forged.items.push_back({ L"win.ini", 1, Documents, L"", L"", L"" });
     CHECK(Organize(forged, L"", nullptr, nullptr).moved == 0);
 
     // tampered journal cannot reach outside its folder
@@ -217,6 +217,41 @@ int main() {
     CHECK(umo.failed == 0); CHECK(umo.moved == 2);
     CHECK(Get(Join(mo, L"a.jpg")) == "march"); CHECK(Get(Join(mo, L"b.pdf")) == "pdf");
     CHECK(Get(Join(mo, L"Images\\2024-03\\a.jpg")) == "already here");
+
+    // wildcard matching
+    CHECK(WildcardMatch(L"*.psd", L"Logo.PSD")); CHECK(!WildcardMatch(L"*.psd", L"logo.psd.txt")); CHECK(WildcardMatch(L"inv?ice*", L"Invoice 2026.pdf"));
+    CHECK(WildcardMatch(L"*", L"")); CHECK(!WildcardMatch(L"a*b", L"ac")); CHECK(WildcardMatch(L"*a*b*", L"xxaYYbzz")); CHECK(WildcardMatch(L"a**", L"a"));
+    CHECK(ValidFolderName(L"My Invoices")); CHECK(!ValidFolderName(L"")); CHECK(!ValidFolderName(L"a/b")); CHECK(!ValidFolderName(L"..")); CHECK(!ValidFolderName(L"CON"));
+    CHECK(!ValidFolderName(L"nul.txt")); CHECK(!ValidFolderName(L"name.")); CHECK(!ValidFolderName(std::wstring(61, L'x')));
+
+    // rule parsing
+    RuleParse rp = ParseRules(L"# comment\n  invoice  =>  Invoices \r\n.psd => Photoshop\nscreenshot*.png => Screenshots\nbroken line\n => Empty\nx => a:b\n\n");
+    CHECK(rp.rules.size() == 3); CHECK(rp.errors.size() == 3);
+    CHECK(rp.rules[0].pattern == L"*invoice*" && rp.rules[0].folder == L"Invoices"); CHECK(rp.rules[1].pattern == L"*.psd"); CHECK(rp.rules[2].pattern == L"screenshot*.png");
+    CHECK(rp.errors[0].find(L"Line 5") != std::wstring::npos);
+
+    // rules decide the folder, over the built-in category; first matching rule wins; month folders still work
+    std::wstring ru = Join(base, L"rules"); Mk(ru);
+    Put(Join(ru, L"Invoice March.pdf"), "inv"); Put(Join(ru, L"photo.jpg"), "jpg"); Put(Join(ru, L"design.psd"), "psd"); Put(Join(ru, L"screenshot 1.png"), "shot"); Put(Join(ru, L"notes.txt"), "txt");
+    Options ro; ro.rules = ParseRules(L"screenshot*.png => Screenshots\ninvoice => Invoices\n.psd => Images\n").rules;
+    Scan sr = ScanFolder(ru, ro);
+    std::wstring rj = Join(base, L"journal_rules.txt");
+    Result rr = Organize(sr, rj, nullptr, nullptr);
+    CHECK(rr.failed == 0); CHECK(rr.moved == 5);
+    CHECK(Get(Join(ru, L"Invoices\\Invoice March.pdf")) == "inv"); CHECK(Get(Join(ru, L"Screenshots\\screenshot 1.png")) == "shot");
+    CHECK(Get(Join(ru, L"Images\\design.psd")) == "psd"); CHECK(Get(Join(ru, L"Images\\photo.jpg")) == "jpg"); CHECK(Get(Join(ru, L"Documents\\notes.txt")) == "txt");
+    CHECK(Undo(rj, nullptr, nullptr).moved == 5); CHECK(Get(Join(ru, L"Invoice March.pdf")) == "inv");
+    // a rule with an unusable folder name never moves anything
+    Scan bad2 = ScanFolder(ru, Options{}); for (auto& it : bad2.items) it.folder = L"a\\b";
+    CHECK(Organize(bad2, L"", nullptr, nullptr).moved == 0); CHECK(Get(Join(ru, L"notes.txt")) == "txt");
+
+    // history listing
+    std::wstring hd = Join(base, L"hist"); Mk(hd);
+    std::wstring jb = ru + L"\\\n" + L"a.txt\tDocuments\\a.txt\t1:1\n";
+    auto putj = [&](const wchar_t* n, const std::wstring& body) { Put(Join(hd, n), std::string((const char*)body.data(), body.size() * 2)); };
+    putj(L"20261201-101010-001-5.journal", jb); putj(L"20261202-111111-002-5.journal.undone", jb); putj(L"20261203-121212-003-5.journal", ru + L"\n"); putj(L"junk.txt", jb);
+    std::vector<Run> runs = ListHistory(hd);
+    CHECK(runs.size() == 2); CHECK(runs[0].undone && runs[0].when.wDay == 2 && runs[0].count == 1); CHECK(!runs[1].undone && runs[1].when.wHour == 10);
 
     // program folder warning
     std::wstring w = Join(base, L"prog"); Mk(w); Put(Join(w, L"game.dll"), "d");

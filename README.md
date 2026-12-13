@@ -2,12 +2,13 @@
 
 A small, fast Windows app that sorts the files in a folder into category folders (Images, Videos, Music, Documents,
 Software, Archives, Web Files, Code, Fonts, Design Files, Others). It never deletes or overwrites anything, asks before
-moving, and can undo its last run. Windows 10/11, 64-bit. Works offline; the only network use is checking GitHub for updates.
+moving, and can undo any past run. You review every file before it moves, and can add your own rules such as `invoice => Invoices`. Windows 10/11, 64-bit. Works offline; the only network use is checking GitHub for updates.
 
 **Install:** download `FileOrganizer-Setup.exe` from the [Releases](../../releases/latest) page and run it. No administrator rights needed.
 Windows may show "Windows protected your PC" because the installer is not code-signed: choose *More info > Run anyway*.
 
-Use it: Select Folder (or drag a folder in, or right-click a folder in Explorer) > Organize Now > review > Move files.
+Use it: Select folder (or drag a folder in, or right-click a folder in Explorer) > Organize now > untick anything you want to keep in place > Move files.
+Custom rules, History (undo any run) and Settings (theme, accent colour) are in the sidebar.
 On Windows 11 the Explorer entry is under "Show more options".
 
 ## Updates

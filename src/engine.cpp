@@ -33,6 +33,7 @@ static const wchar_t* kExt[CategoryCount - 1] = {
  L"psd psb ai eps indd indt idml xd fig sketch afdesign afphoto afpub cdr xcf kra clip procreate aep aet prproj drp veg blend fbx stl 3ds max ma mb c4d dwg dxf skp step stp iges igs glb gltf 3mf cube lut abr ase aco",
 };
 
+static bool EndsWith(const std::wstring& s, const wchar_t* t) { size_t n = wcslen(t); return s.size() >= n && s.compare(s.size() - n, n, t) == 0; }
 static std::wstring Lower(std::wstring s) { if (!s.empty()) CharLowerBuffW(&s[0], (DWORD)s.size()); return s; }
 
 static const std::map<std::wstring, int>& ExtMap() {
@@ -235,6 +236,8 @@ Scan ScanFolder(const std::wstring& folder, const Options& opt) {
         std::wstring full = Join(folder, name);
         it.skipReason = SkipReason(fd, full, opt, self);
         it.category = CategoryFor(name);
+        for (const auto& rule : opt.rules)
+            if (WildcardMatch(rule.pattern, name)) { it.folder = rule.folder; break; }
         if (opt.byMonth) {
             FILETIME local;
             SYSTEMTIME st;
@@ -335,9 +338,9 @@ static DWORD MoveNoOverwrite(const std::wstring& src, const std::wstring& dir, c
 
 // Returns the folder name to use for a category, creating it if needed. Existing folders are reused.
 // A file or a junction/symlink occupying the name is left alone and a numbered folder is used.
-static bool CategoryFolder(const std::wstring& root, int cat, std::wstring& out, DWORD& error) {
+static bool CategoryFolder(const std::wstring& root, const std::wstring& base, std::wstring& out, DWORD& error) {
     for (int n = 0; n < 100; ++n) {
-        out = CategoryName(cat);
+        out = base;
         if (n) out += L" (" + std::to_wstring(n) + L")";
         std::wstring full = Join(root, out);
         if (CreateDirectoryW(LongPath(full).c_str(), nullptr)) return true;
@@ -392,11 +395,12 @@ Result Organize(const Scan& scan, const std::wstring& journalPath, const Progres
         if (!r.journalOk) { Add(r, it.name, Status::Failed, L"Not moved: the undo record could not be saved"); continue; }
 
         DWORD error = 0;
-        std::wstring& dirName = folders[std::to_wstring(it.category) + L"|" + it.month];
+        std::wstring base = it.folder.empty() ? std::wstring(CategoryName(it.category)) : it.folder;
+        std::wstring& dirName = folders[Lower(base) + L"|" + it.month];
         if (dirName.empty()) {
             std::wstring made;
-            if (!CategoryFolder(scan.folder, it.category, made, error)) {
-                Add(r, it.name, Status::Failed, L"Could not create folder: " + ErrorText(error));
+            if (!ValidFolderName(base) || !CategoryFolder(scan.folder, base, made, error)) {
+                Add(r, it.name, Status::Failed, ValidFolderName(base) ? L"Could not create folder: " + ErrorText(error) : L"Invalid folder name in a custom rule");
                 continue;
             }
             if (!it.month.empty()) {
@@ -505,6 +509,94 @@ Result Undo(const std::wstring& journalPath, const Progress& progress, const std
     }
     if (progress) progress(total, total, L"");
     return r;
+}
+
+// ---------------------------------------------------------------- custom rules
+
+bool WildcardMatch(const std::wstring& patternIn, const std::wstring& nameIn) {
+    std::wstring p = Lower(patternIn), n = Lower(nameIn);
+    size_t pi = 0, ni = 0, star = std::wstring::npos, mark = 0;
+    while (ni < n.size()) {
+        if (pi < p.size() && (p[pi] == L'?' || p[pi] == n[ni])) { ++pi; ++ni; }
+        else if (pi < p.size() && p[pi] == L'*') { star = pi++; mark = ni; }
+        else if (star != std::wstring::npos) { pi = star + 1; ni = ++mark; }
+        else return false;
+    }
+    while (pi < p.size() && p[pi] == L'*') ++pi;
+    return pi == p.size();
+}
+
+bool ValidFolderName(const std::wstring& name) {
+    if (name.empty() || name.size() > 60 || name == L"." || name == L"..") return false;
+    if (name.back() == L'.' || name.back() == L' ' || name.front() == L' ') return false;
+    for (wchar_t c : name) if (c < 32 || wcschr(L"<>:\"/\\|?*", c)) return false;
+    static const wchar_t* reserved[] = { L"con", L"prn", L"aux", L"nul", L"com1", L"com2", L"com3", L"com4", L"com5", L"com6", L"com7", L"com8", L"com9",
+                                         L"lpt1", L"lpt2", L"lpt3", L"lpt4", L"lpt5", L"lpt6", L"lpt7", L"lpt8", L"lpt9" };
+    std::wstring stem = Lower(name.substr(0, name.find(L'.')));
+    for (const wchar_t* r : reserved) if (stem == r) return false;
+    return true;
+}
+
+static std::wstring Trim(const std::wstring& s) {
+    size_t a = s.find_first_not_of(L" \t\r"), b = s.find_last_not_of(L" \t\r");
+    return a == std::wstring::npos ? L"" : s.substr(a, b - a + 1);
+}
+
+RuleParse ParseRules(const std::wstring& text) {
+    RuleParse out;
+    size_t at = 0;
+    int line = 0;
+    while (at <= text.size()) {
+        size_t end = text.find(L'\n', at);
+        std::wstring l = Trim(text.substr(at, end == std::wstring::npos ? end : end - at));
+        at = end == std::wstring::npos ? text.size() + 1 : end + 1;
+        ++line;
+        if (l.empty() || l[0] == L'#') continue;
+        std::wstring where = L"Line " + std::to_wstring(line) + L": ";
+        size_t arrow = l.find(L"=>");
+        if (arrow == std::wstring::npos) { out.errors.push_back(where + L"use  pattern => Folder"); continue; }
+        std::wstring pattern = Trim(l.substr(0, arrow)), folder = Trim(l.substr(arrow + 2));
+        if (pattern.empty() || pattern.size() > 100) { out.errors.push_back(where + L"the pattern is empty or too long"); continue; }
+        if (!ValidFolderName(folder)) { out.errors.push_back(where + L"\"" + folder + L"\" is not a valid folder name"); continue; }
+        if (out.rules.size() >= 100) { out.errors.push_back(where + L"at most 100 rules"); continue; }
+        bool wild = pattern.find_first_of(L"*?") != std::wstring::npos;
+        if (!wild) pattern = pattern[0] == L'.' ? L"*" + pattern : L"*" + pattern + L"*";   // ".psd" = extension, "invoice" = anywhere in the name
+        out.rules.push_back({ pattern, folder });
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- history
+
+std::vector<Run> ListHistory(const std::wstring& dir) {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(Join(dir, L"*.journal*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            std::wstring n = fd.cFileName;
+            if (EndsWith(n, L".journal") || EndsWith(n, L".journal.undone")) names.push_back(n);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(names.rbegin(), names.rend());
+    std::vector<Run> runs;
+    for (const auto& n : names) {
+        if (runs.size() >= 200) break;
+        Run r;
+        r.path = Join(dir, n);
+        r.undone = EndsWith(n, L".undone");
+        std::vector<Move> moves;
+        if (!ReadJournal(r.path, r.folder, moves) || moves.empty()) continue;
+        r.count = moves.size();
+        int y, mo, d, hh, mi, ss;
+        if (swscanf(n.c_str(), L"%4d%2d%2d-%2d%2d%2d", &y, &mo, &d, &hh, &mi, &ss) == 6) {
+            r.when.wYear = (WORD)y; r.when.wMonth = (WORD)mo; r.when.wDay = (WORD)d;
+            r.when.wHour = (WORD)hh; r.when.wMinute = (WORD)mi; r.when.wSecond = (WORD)ss;
+        }
+        runs.push_back(r);
+    }
+    return runs;
 }
 
 }
