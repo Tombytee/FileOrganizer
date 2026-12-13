@@ -85,10 +85,10 @@ Section "Install"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   ; right-click menu on folders and on folder backgrounds (per user, no admin needed)
-  WriteRegStr HKCU "Software\Classes\Directory\shell\FileOrganizer" "" "Organize with File Organizer"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\FileOrganizer" "" "Organize folder"
   WriteRegStr HKCU "Software\Classes\Directory\shell\FileOrganizer" "Icon" "$INSTDIR\FileOrganizer.exe"
   WriteRegStr HKCU "Software\Classes\Directory\shell\FileOrganizer\command" "" '"$INSTDIR\FileOrganizer.exe" "%1"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\FileOrganizer" "" "Organize this folder with File Organizer"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\FileOrganizer" "" "Organize folder"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\FileOrganizer" "Icon" "$INSTDIR\FileOrganizer.exe"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\FileOrganizer\command" "" '"$INSTDIR\FileOrganizer.exe" "%V"'
   SectionGetSize 0 $0

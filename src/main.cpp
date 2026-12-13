@@ -829,14 +829,27 @@ static void DrawerItem(Graphics& g, Id id, int icon, const wstring& label, float
     if (IsFocus(id, 0)) FocusRing(g, r, 4);
     AddHit(id, r, enabled);
 }
+static Bitmap* Logo() {
+    static std::unique_ptr<Bitmap> bmp;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HICON h = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR);
+        if (h) { bmp.reset(Bitmap::FromHICON(h)); DestroyIcon(h); }
+    }
+    return bmp.get();
+}
 static void DrawDrawer(Graphics& g, float H) {
     Theme t = T();
     SolidBrush side(t.side);
     g.FillRectangle(&side, 0.0f, 0.0f, kSide, H);
     Pen line(t.border, 1);
     g.DrawLine(&line, kSide, 0.0f, kSide, H);
-    Fill(g, RectF(16, 16, 40, 40), 8, t.accent);
-    FolderIcon(g, 24, 23, 0.9f, t.onAccent);
+    if (Bitmap* logo = Logo()) {   // the real application icon, so the app and its icon always match
+        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        g.DrawImage(logo, RectF(14, 14, 44, 44));
+        g.SetInterpolationMode(InterpolationModeDefault);
+    }
     Text(g, L"File Organizer", RectF(68, 14, kSide - 72, 26), 16, t.text, true);
     Text(g, L"Version " + wstring(APP_VERSION), RectF(68, 36, kSide - 72, 20), 12, t.muted);
     g.DrawLine(&line, 0.0f, 76.0f, (float)kSide, 76.0f);

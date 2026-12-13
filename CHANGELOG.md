@@ -2,6 +2,10 @@
 
 Add a new "## <version>" section at the top for each release. The GitHub workflow uses it as the release notes.
 
+## 2.1.1
+- The Explorer right-click entry is now just **Organize folder**, so the menu is no longer stretched by a long label. It updates automatically when the new version installs.
+- The logo in the app's left drawer is now the real application icon, so it matches the desktop and taskbar icon.
+
 ## 2.1.0
 - **New look: Material Design 2 (classic).** A blue top app bar, a navigation drawer, elevated cards, outlined and contained buttons in capitals, switches, check boxes, radio buttons, filter chips and a floating "Organize now" button.
 - Dialogs are flat Material dialogs with text buttons, and progress is a thin linear bar.
