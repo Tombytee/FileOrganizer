@@ -8,7 +8,7 @@ moving, and can undo any past run. You review every file before it moves, and ca
 Windows may show "Windows protected your PC" because the installer is not code-signed: choose *More info > Run anyway*.
 
 Use it: Select folder (or drag a folder in, or right-click a folder in Explorer) > Organize now > untick anything you want to keep in place > Move files.
-Custom rules, History (undo any run) and Settings (theme, accent colour) are in the sidebar.
+Custom rules, History (undo any run) and Settings (light, dark or follow Windows) are in the left drawer. The look follows Material Design 2.
 On Windows 11 the Explorer entry is under "Show more options".
 
 ## Updates

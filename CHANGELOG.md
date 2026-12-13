@@ -2,6 +2,13 @@
 
 Add a new "## <version>" section at the top for each release. The GitHub workflow uses it as the release notes.
 
+## 2.1.0
+- **New look: Material Design 2 (classic).** A blue top app bar, a navigation drawer, elevated cards, outlined and contained buttons in capitals, switches, check boxes, radio buttons, filter chips and a floating "Organize now" button.
+- Dialogs are flat Material dialogs with text buttons, and progress is a thin linear bar.
+- **Light and dark themes follow Windows by default.** You can still force Light or Dark in Settings.
+- The classic Material blue accent replaces the colour picker, so the app looks the same everywhere.
+- Everything from 2.0 stays: review before moving, custom rules, history with undo for any run, quick folders and feedback.
+
 ## 2.0.0
 - **Completely redesigned look:** a sidebar with Organize, Custom rules, History and Settings, cleaner cards, and a bigger, calmer layout.
 - **Review before you move:** "Organize now" opens a list of every file with where it will go. Untick any file you want to leave alone, filter by category, then press Move.

@@ -108,30 +108,26 @@ static HBRUSH gEditBrush = nullptr;
 static bool gEditBrushDark = false;
 
 // ------------------------------------------------------------------ colours
-struct Theme { Color bg, side, card, border, text, muted, accent, accentHot, onAccent, hotFill, track, warn, warnBg, ok, bad; };
+struct Theme { Color bg, side, card, border, text, muted, accent, accentHot, onAccent, hotFill, track, warn, warnBg, ok, bad, bar, onBar; };
 static Color Rgb(unsigned v, BYTE a = 255) { return Color(a, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
 static Color Mix(Color a, Color b, float t) {
     auto m = [t](int x, int y) { return (BYTE)(x + (y - x) * t); };
     return Color(m(a.GetA(), b.GetA()), m(a.GetR(), b.GetR()), m(a.GetG(), b.GetG()), m(a.GetB(), b.GetB()));
 }
-static const unsigned kAccentLight[6] = { 0x0067c0, 0x00857a, 0x6b4fd8, 0xc2255c, 0xc2570c, 0x2b8a3e };
-static const unsigned kAccentDark[6]  = { 0x4cb0f9, 0x3cc5b8, 0xa793ff, 0xff7ba7, 0xffa04d, 0x5fd08a };
+// Material Design 2 baseline: classic blue primary (blue 700 on light, blue 200 on dark)
 static Theme T() {
-    int a = std::min(std::max(app.accent, 0), 5);
     Theme t;
     if (app.dark) {
-        t = { Rgb(0x1c1c1e), Rgb(0x141416), Rgb(0x262629), Rgb(0x39393d), Rgb(0xf3f3f4), Rgb(0xa2a2aa), Rgb(kAccentDark[a]), Color(), Rgb(0x08121c),
-              Rgb(0x333337), Rgb(0x3b3b40), Rgb(0xf5c451), Rgb(0x3a3120), Rgb(0x5fd08a), Rgb(0xff7b72) };
-        t.accentHot = Mix(t.accent, Rgb(0xffffff), 0.2f);
+        t = { Rgb(0x121212), Rgb(0x1e1e1e), Rgb(0x1e1e1e), Rgb(0x2f2f2f), Rgb(0xe6e6e6), Rgb(0x9e9e9e), Rgb(0x90caf9), Rgb(0xbbdefb), Rgb(0x0d1b2a),
+              Rgb(0x2a2a2a), Rgb(0x333333), Rgb(0xffb74d), Rgb(0x3b2f1c), Rgb(0x81c784), Rgb(0xcf6679), Rgb(0x1f1f1f), Rgb(0xf2f2f2) };
     } else {
-        t = { Rgb(0xf5f5f7), Rgb(0xebecf0), Rgb(0xffffff), Rgb(0xe1e1e6), Rgb(0x1a1a1c), Rgb(0x62626b), Rgb(kAccentLight[a]), Color(), Rgb(0xffffff),
-              Rgb(0xeeeef2), Rgb(0xe2e2e7), Rgb(0x8a5a00), Rgb(0xfff4d6), Rgb(0x107c41), Rgb(0xc42b1c) };
-        t.accentHot = Mix(t.accent, Rgb(0x000000), 0.18f);
+        t = { Rgb(0xfafafa), Rgb(0xffffff), Rgb(0xffffff), Rgb(0xe0e0e0), Rgb(0x212121), Rgb(0x757575), Rgb(0x1976d2), Rgb(0x1565c0), Rgb(0xffffff),
+              Rgb(0xf5f5f5), Rgb(0xe0e0e0), Rgb(0xe65100), Rgb(0xfff3e0), Rgb(0x2e7d32), Rgb(0xd32f2f), Rgb(0x1976d2), Rgb(0xffffff) };
     }
     return t;
 }
 // tile 0..10 are the built-in categories, 11 is "Custom rules"
-static const unsigned kCatColor[12] = { 0x2f9e6e, 0xd6455d, 0xb35bc9, 0x2b7cd3, 0x5865d8, 0xc98a1b, 0x0e93a8, 0x5c8a2e, 0x8a6d5a, 0xe0662b, 0x7a7f8c, 0xc23d8f };
+static const unsigned kCatColor[12] = { 0x43a047, 0xe53935, 0x8e24aa, 0x1e88e5, 0x3949ab, 0xfb8c00, 0x00897b, 0x7cb342, 0x6d4c41, 0xf4511e, 0x757575, 0xd81b60 };
 static const int kCustom = 11;
 
 // ------------------------------------------------------------------ settings
@@ -545,7 +541,6 @@ static void Act(Id id, int arg = 0) {
     case ThemeSys: app.themeMode = 0; ApplyTheme(); break;
     case ThemeLight: app.themeMode = 1; ApplyTheme(); break;
     case ThemeDark: app.themeMode = 2; ApplyTheme(); break;
-    case BtnAccent: if (idx >= 0 && idx < 6) { app.accent = idx; RegSet(L"Accent", idx); } break;
     case BtnRepo: if (wstring(UPDATE_REPO).size()) OpenUrl(wstring(L"https://github.com/") + UPDATE_REPO); break;
     case BtnUpdate:
         if (app.upd == App::Upd::Ready) { app.relaunch = true; PostMessageW(app.hwnd, WM_CLOSE, 0, 0); }   // installs after the window closes
@@ -575,7 +570,11 @@ static void Act(Id id, int arg = 0) {
     Redraw();
 }
 
-// ------------------------------------------------------------------ drawing primitives
+// ------------------------------------------------------------------ drawing primitives (Material Design 2)
+static float gOffY = 0;      // vertical offset of the page being drawn, so hit areas stay in window coordinates
+static bool gDialog = false; // dialogs use flat text buttons
+static const float kBar = 56, kOff = 16;
+
 static void RoundPath(GraphicsPath& p, RectF r, float rad) {
     rad = std::min(rad, std::min(r.Width, r.Height) / 2);
     float d = rad * 2;
@@ -597,15 +596,42 @@ static void Stroke(Graphics& g, RectF r, float rad, Color c, float w = 1) {
     Pen pen(c, w);
     g.DrawPath(&pen, &p);
 }
-static void Card(Graphics& g, RectF r) { Fill(g, r, 10, T().card); Stroke(g, r, 10, T().border); }
 static Color Alpha(Color c, BYTE a) { return Color(a, c.GetR(), c.GetG(), c.GetB()); }
+// elevation in dp; the dark theme shows elevation through lighter surfaces instead of shadows
+static void Shadow(Graphics& g, RectF r, float rad, float dp) {
+    if (app.dark) return;
+    int n = dp <= 2 ? 3 : dp <= 6 ? 4 : 6;
+    BYTE a = (BYTE)(dp <= 2 ? 10 : dp <= 6 ? 9 : 6);
+    float dy = dp * 0.4f;
+    for (int k = n; k >= 1; --k) {
+        float e = k * (0.45f + dp * 0.1f);
+        Fill(g, RectF(r.X - e, r.Y - e + dy, r.Width + 2 * e, r.Height + 2 * e), rad + e, Color(a, 0, 0, 0));
+    }
+}
+static void Card(Graphics& g, RectF r, float dp = 1) {
+    Theme t = T();
+    Shadow(g, r, 4, dp);
+    Fill(g, r, 4, t.card);
+    if (app.dark) Stroke(g, r, 4, t.border);
+}
+static wstring Upper(wstring s) { for (auto& c : s) c = (wchar_t)(INT_PTR)CharUpperW((LPWSTR)(INT_PTR)c); return s; }
 
 enum Align { Left, Center, Right };
+static void MakeFont(bool bold, std::unique_ptr<FontFamily>& fam, int& style) {
+    FontFamily semi(L"Segoe UI Semibold"), segoe(L"Segoe UI");
+    style = FontStyleRegular;
+    if (bold && semi.IsAvailable()) fam.reset(semi.Clone());
+    else {
+        fam.reset(segoe.IsAvailable() ? segoe.Clone() : FontFamily::GenericSansSerif()->Clone());
+        if (bold) style = FontStyleBold;
+    }
+}
 static void Text(Graphics& g, const wstring& s, RectF r, float px, Color c, bool bold = false, Align al = Left,
                  StringTrimming trim = StringTrimmingEllipsisCharacter, bool wrap = false) {
-    FontFamily segoe(L"Segoe UI");
-    const FontFamily* fam = segoe.IsAvailable() ? &segoe : FontFamily::GenericSansSerif();
-    Font font(fam, px, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    std::unique_ptr<FontFamily> fam;
+    int style;
+    MakeFont(bold, fam, style);
+    Font font(fam.get(), px, style, UnitPixel);
     StringFormat f;
     f.SetAlignment(al == Left ? StringAlignmentNear : al == Center ? StringAlignmentCenter : StringAlignmentFar);
     f.SetLineAlignment(wrap ? StringAlignmentNear : StringAlignmentCenter);
@@ -616,73 +642,112 @@ static void Text(Graphics& g, const wstring& s, RectF r, float px, Color c, bool
     g.DrawString(s.c_str(), -1, &font, r, &f, &b);
 }
 static float TextW(Graphics& g, const wstring& s, float px, bool bold = false) {
-    FontFamily segoe(L"Segoe UI");
-    const FontFamily* fam = segoe.IsAvailable() ? &segoe : FontFamily::GenericSansSerif();
-    Font font(fam, px, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    std::unique_ptr<FontFamily> fam;
+    int style;
+    MakeFont(bold, fam, style);
+    Font font(fam.get(), px, style, UnitPixel);
     RectF box;
     g.MeasureString(s.c_str(), -1, &font, PointF(0, 0), StringFormat::GenericTypographic(), &box);
     return box.Width;
 }
 
+static void Icon(Graphics& g, int cat, float x, float y, Color c, float scale = 1.0f);
 static bool IsFocus(Id id, int arg) { return app.focus == id && app.focusArg == arg; }
 static float Hv(Id id, int arg) {   // hover amount: animated for single buttons, instant for list items
     if (arg) return (app.hot == id && app.hotArg == arg) ? 1.0f : 0.0f;
     return app.hover[id];
 }
 static bool Pressing(Id id, int arg) { return app.pressed == id && app.pressedArg == arg && app.hot == id && app.hotArg == arg; }
-static void FocusRing(Graphics& g, RectF r, float rad) { Stroke(g, RectF(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6), rad + 2, T().text, 1.5f); }
-static void AddHit(Id id, RectF r, bool enabled, int arg = 0) { app.hits.push_back({ id, r, enabled, arg }); }
+static void FocusRing(Graphics& g, RectF r, float rad) { Stroke(g, RectF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), rad + 2, T().accent, 2.0f); }
+static void AddHit(Id id, RectF r, bool enabled, int arg = 0) { r.Y += gOffY; app.hits.push_back({ id, r, enabled, arg }); }
+static Color Disabled(const Theme& t) { return Mix(t.card, t.text, 0.38f); }
 
 static void Button(Graphics& g, Id id, RectF r, const wstring& label, bool primary, bool enabled = true, int arg = 0) {
     Theme t = T();
     float h = enabled ? Hv(id, arg) : 0;
-    Color fill = primary ? Mix(t.accent, t.accentHot, h) : Mix(t.card, t.hotFill, h);
-    Color fg = primary ? t.onAccent : t.text;
-    if (!enabled) { fill = primary ? Alpha(t.muted, 50) : Mix(t.card, t.track, 0.5f); fg = Alpha(t.muted, 190); }
-    if (enabled && Pressing(id, arg)) fill = Mix(fill, t.bg, 0.2f);
-    Fill(g, r, 8, fill);
-    if (primary && enabled) Stroke(g, r, 8, fill);   // smooths the corner edge
-    if (!primary && enabled) Stroke(g, r, 8, t.border);
-    if (IsFocus(id, arg)) FocusRing(g, r, 8);
-    Text(g, label, r, 14, fg, primary, Center);
-    AddHit(id, r, enabled, arg);
-}
-static void LinkText(Graphics& g, Id id, RectF r, const wstring& s, bool enabled, int arg = 0) {
-    Theme t = T();
-    Text(g, s, r, 13, enabled ? Mix(t.accent, t.accentHot, Hv(id, arg)) : t.muted, false, Left);
+    bool press = enabled && Pressing(id, arg);
+    wstring lab = Upper(label);
+    if (primary && !gDialog) {   // contained button
+        Color fill = enabled ? Mix(t.accent, t.accentHot, press ? 1.0f : h) : Mix(t.card, t.text, 0.12f);
+        if (enabled) Shadow(g, r, 4, press ? 8.0f : (h > 0.5f ? 4.0f : 2.0f));
+        Fill(g, r, 4, fill);
+        Text(g, lab, r, 14, enabled ? t.onAccent : Disabled(t), true, Center);
+    } else {   // outlined (page) or flat text (dialogs)
+        Color fg = enabled ? t.accent : Disabled(t);
+        if (enabled && (h > 0 || press)) Fill(g, r, 4, Alpha(t.accent, (BYTE)(press ? 46 : 22 * h + 4)));
+        if (!gDialog) Stroke(g, r, 4, enabled ? Mix(t.card, t.text, 0.2f) : t.border);
+        Text(g, lab, r, 14, fg, true, Center);
+    }
     if (IsFocus(id, arg)) FocusRing(g, r, 4);
     AddHit(id, r, enabled, arg);
 }
+static void Fab(Graphics& g, Id id, RectF r, const wstring& label, bool enabled) {   // extended floating action button
+    Theme t = T();
+    float h = enabled ? Hv(id, 0) : 0;
+    bool press = enabled && Pressing(id, 0);
+    if (enabled) Shadow(g, r, 24, press ? 12.0f : (h > 0.5f ? 8.0f : 6.0f));
+    Fill(g, r, 24, enabled ? Mix(t.accent, t.accentHot, press ? 1.0f : h) : Mix(t.card, t.text, 0.12f));
+    Color fg = enabled ? t.onAccent : Disabled(t);
+    float tw = TextW(g, Upper(label), 14, true);
+    float x = r.X + (r.Width - tw - 36) / 2;
+    Icon(g, 20, x, r.Y + 12, fg, 1.0f);
+    Text(g, Upper(label), RectF(x + 36, r.Y, tw + 8, r.Height), 14, fg, true, Left);
+    if (IsFocus(id, 0)) FocusRing(g, r, 24);
+    AddHit(id, r, enabled);
+}
+static void LinkText(Graphics& g, Id id, RectF r, const wstring& s, bool enabled, int arg = 0) {
+    Theme t = T();
+    float h = enabled ? Hv(id, arg) : 0;
+    if (h > 0.01f) Fill(g, RectF(r.X - 6, r.Y - 2, r.Width + 12, r.Height + 4), 4, Alpha(t.accent, (BYTE)(26 * h)));
+    Text(g, Upper(s), r, 13, enabled ? t.accent : Disabled(t), true, Left);
+    if (IsFocus(id, arg)) FocusRing(g, r, 4);
+    AddHit(id, r, enabled, arg);
+}
+// Material switch, label on the left and the switch at the trailing end
 static void Toggle(Graphics& g, Id id, RectF row, const wstring& label, bool on) {
     Theme t = T();
     float h = Hv(id, 0);
-    RectF sw(row.X, row.Y + (row.Height - 22) / 2, 40, 22);
-    Fill(g, sw, 11, on ? Mix(t.accent, t.accentHot, h) : Mix(t.track, t.muted, 0.25f + 0.2f * h));
-    float kx = on ? sw.X + 20 : sw.X + 2;
-    SolidBrush knob(on ? t.onAccent : t.card);
-    g.FillEllipse(&knob, kx, sw.Y + 2, 18.0f, 18.0f);
-    if (IsFocus(id, 0)) FocusRing(g, sw, 11);
-    Text(g, label, RectF(sw.X + 50, row.Y, row.Width - 50, row.Height), 14, t.text);
+    if (h > 0.01f) Fill(g, row, 4, Alpha(t.text, (BYTE)(10 * h)));
+    Text(g, label, RectF(row.X + 8, row.Y, row.Width - 70, row.Height), 14, t.text);
+    RectF track(row.X + row.Width - 50, row.Y + row.Height / 2 - 7, 34, 14);
+    Fill(g, track, 7, on ? Alpha(t.accent, 128) : Alpha(t.text, 90));
+    float kx = on ? track.X + 14 : track.X - 6;
+    Shadow(g, RectF(kx, track.Y - 3, 20, 20), 10, 1.0f);
+    SolidBrush knob(on ? t.accent : (app.dark ? Rgb(0xbdbdbd) : Rgb(0xfafafa)));
+    g.FillEllipse(&knob, kx, track.Y - 3, 20.0f, 20.0f);
+    if (IsFocus(id, 0)) FocusRing(g, row, 4);
     AddHit(id, row, true);
 }
 static void Check(Graphics& g, RectF cb, bool on, bool focus) {
     Theme t = T();
     if (on) {
-        Fill(g, cb, 5, t.accent);
+        Fill(g, cb, 2, t.accent);
         Pen tick(t.onAccent, 2);
-        PointF pts[] = { { cb.X + cb.Width * 0.24f, cb.Y + cb.Height * 0.5f }, { cb.X + cb.Width * 0.43f, cb.Y + cb.Height * 0.7f }, { cb.X + cb.Width * 0.77f, cb.Y + cb.Height * 0.3f } };
+        PointF pts[] = { { cb.X + cb.Width * 0.22f, cb.Y + cb.Height * 0.52f }, { cb.X + cb.Width * 0.42f, cb.Y + cb.Height * 0.72f }, { cb.X + cb.Width * 0.78f, cb.Y + cb.Height * 0.3f } };
         g.DrawLines(&tick, pts, 3);
-    } else Stroke(g, cb, 5, Mix(t.muted, t.card, 0.2f), 1.5f);
-    if (focus) FocusRing(g, cb, 5);
+    } else Stroke(g, RectF(cb.X + 1, cb.Y + 1, cb.Width - 2, cb.Height - 2), 2, t.muted, 2.0f);
+    if (focus) FocusRing(g, cb, 2);
+}
+static void Radio(Graphics& g, RectF row, bool on, const wstring& label, Id id, bool focus) {
+    Theme t = T();
+    float h = Hv(id, 0);
+    if (h > 0.01f) Fill(g, row, 4, Alpha(t.text, (BYTE)(10 * h)));
+    RectF c(row.X + 10, row.Y + (row.Height - 20) / 2, 20, 20);
+    Pen ring(on ? t.accent : t.muted, 2);
+    g.DrawEllipse(&ring, RectF(c.X + 1, c.Y + 1, 18, 18));
+    if (on) { SolidBrush b(t.accent); g.FillEllipse(&b, c.X + 5, c.Y + 5, 10.0f, 10.0f); }
+    Text(g, label, RectF(row.X + 44, row.Y, row.Width - 50, row.Height), 14, t.text);
+    if (focus) FocusRing(g, row, 4);
+    AddHit(id, row, true);
 }
 
 // small vector icons, drawn in a 24x24 box. 0..10 categories, 11 custom rules, 20.. navigation and misc
-static void Icon(Graphics& g, int cat, float x, float y, Color c, float scale = 1.0f) {
+static void Icon(Graphics& g, int cat, float x, float y, Color c, float scale) {
     GraphicsState st = g.Save();
     g.TranslateTransform(x, y);
     g.ScaleTransform(scale, scale);
     x = 0; y = 0;
-    Pen p(c, 1.7f);
+    Pen p(c, 1.8f);
     p.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
     p.SetLineJoin(LineJoinRound);
     SolidBrush b(c);
@@ -690,22 +755,22 @@ static void Icon(Graphics& g, int cat, float x, float y, Color c, float scale = 
     auto Box = [&](float l, float t, float w, float h, float rad) { GraphicsPath path; RoundPath(path, RectF(x + l, y + t, w, h), rad); g.DrawPath(&p, &path); };
     auto Pg = [&] { L(6, 3, 14, 3); L(14, 3, 19, 8); L(19, 8, 19, 21); L(19, 21, 6, 21); L(6, 21, 6, 3); };
     switch (cat) {
-    case fo::Images: Box(3, 4, 18, 16, 3); g.FillEllipse(&b, x + 7, y + 8, 3.5f, 3.5f); L(5, 18, 11, 13); L(11, 13, 14, 16); L(14, 16, 17, 12); L(17, 12, 21, 16); break;
-    case fo::Videos: { Box(3, 5, 18, 14, 3); PointF tri[] = { {x + 10, y + 9}, {x + 15.5f, y + 12}, {x + 10, y + 15} }; g.FillPolygon(&b, tri, 3); break; }
+    case fo::Images: Box(3, 4, 18, 16, 2); g.FillEllipse(&b, x + 7, y + 8, 3.5f, 3.5f); L(5, 18, 11, 13); L(11, 13, 14, 16); L(14, 16, 17, 12); L(17, 12, 21, 16); break;
+    case fo::Videos: { Box(3, 5, 18, 14, 2); PointF tri[] = { {x + 10, y + 9}, {x + 15.5f, y + 12}, {x + 10, y + 15} }; g.FillPolygon(&b, tri, 3); break; }
     case fo::Music: L(9, 17, 9, 5); L(9, 5, 19, 3); L(19, 3, 19, 15); g.FillEllipse(&b, x + 4, y + 15, 5.5f, 4.5f); g.FillEllipse(&b, x + 14, y + 13, 5.5f, 4.5f); break;
     case fo::Documents: Pg(); L(9, 12, 16, 12); L(9, 16, 16, 16); break;
-    case fo::Software: Box(3, 3, 7.5f, 7.5f, 1.5f); Box(13.5f, 3, 7.5f, 7.5f, 1.5f); Box(3, 13.5f, 7.5f, 7.5f, 1.5f); Box(13.5f, 13.5f, 7.5f, 7.5f, 1.5f); break;
-    case fo::Archives: Box(3, 4, 18, 5, 1.5f); L(5, 9, 5, 20); L(5, 20, 19, 20); L(19, 20, 19, 9); L(10, 13, 14, 13); break;
+    case fo::Software: Box(3, 3, 7.5f, 7.5f, 1); Box(13.5f, 3, 7.5f, 7.5f, 1); Box(3, 13.5f, 7.5f, 7.5f, 1); Box(13.5f, 13.5f, 7.5f, 7.5f, 1); break;
+    case fo::Archives: Box(3, 4, 18, 5, 1); L(5, 9, 5, 20); L(5, 20, 19, 20); L(19, 20, 19, 9); L(10, 13, 14, 13); break;
     case fo::WebFiles: g.DrawEllipse(&p, x + 3, y + 3, 18.f, 18.f); g.DrawEllipse(&p, x + 8, y + 3, 8.f, 18.f); L(3, 12, 21, 12); break;
     case fo::Code: L(8, 7, 3, 12); L(3, 12, 8, 17); L(16, 7, 21, 12); L(21, 12, 16, 17); L(14, 5, 10, 19); break;
     case fo::Fonts: L(4, 20, 11, 4); L(11, 4, 13, 4); L(13, 4, 20, 20); L(7, 14, 17, 14); break;
     case fo::Design: L(4, 20, 6, 14); L(6, 14, 16, 4); L(16, 4, 20, 8); L(20, 8, 10, 18); L(10, 18, 4, 20); L(13, 7, 17, 11); break;
     case kCustom: L(4, 7, 20, 7); L(4, 12, 20, 12); L(4, 17, 20, 17); g.FillEllipse(&b, x + 7, y + 4.5f, 5.0f, 5.0f); g.FillEllipse(&b, x + 14, y + 9.5f, 5.0f, 5.0f); g.FillEllipse(&b, x + 6, y + 14.5f, 5.0f, 5.0f); break;
-    case 20: /* organize */ Box(3, 5, 18, 15, 3); L(3, 9, 21, 9); L(8, 14, 16, 14); break;
+    case 20: /* organize */ Box(3, 5, 18, 15, 2); L(3, 9, 21, 9); L(8, 14, 16, 14); break;
     case 21: /* rules */ L(4, 7, 20, 7); L(4, 17, 20, 17); g.FillEllipse(&b, x + 14, y + 4.5f, 5.0f, 5.0f); g.FillEllipse(&b, x + 5, y + 14.5f, 5.0f, 5.0f); break;
     case 22: /* history */ g.DrawEllipse(&p, x + 3, y + 3, 18.f, 18.f); L(12, 7, 12, 12); L(12, 12, 16, 14.5f); break;
     case 23: /* settings */ g.DrawEllipse(&p, x + 8, y + 8, 8.f, 8.f); for (int i = 0; i < 8; ++i) { float a = i * 3.14159f / 4; L(12 + 6.5f * cosf(a), 12 + 6.5f * sinf(a), 12 + 9.5f * cosf(a), 12 + 9.5f * sinf(a)); } break;
-    case 24: /* feedback */ Box(3, 4, 18, 13, 3); L(8, 17, 7, 21); L(7, 21, 12, 17); break;
+    case 24: /* feedback */ Box(3, 4, 18, 13, 2); L(8, 17, 7, 21); L(7, 21, 12, 17); break;
     case 25: /* download */ L(12, 4, 12, 15); L(7, 11, 12, 16); L(12, 16, 17, 11); L(5, 20, 19, 20); break;
     case 26: /* refresh */ g.DrawArc(&p, x + 4, y + 4, 16.f, 16.f, 40.0f, 280.0f); L(17.5f, 2.5f, 18.5f, 7.5f); L(18.5f, 7.5f, 13.5f, 7.5f); break;
     case 27: /* back */ L(19, 12, 5, 12); L(11, 6, 5, 12); L(5, 12, 11, 18); break;
@@ -719,12 +784,9 @@ static void FolderIcon(Graphics& g, float x, float y, float s, Color c) {
     Fill(g, RectF(x, y + 2 * s, 11 * s, 8 * s), 2 * s, c);
     Fill(g, RectF(x, y + 5 * s, 24 * s, 16 * s), 2.5f * s, c);
 }
-static void PageTitle(Graphics& g, float cx, float cw, const wstring& title, const wstring& sub) {
-    Theme t = T();
-    Text(g, title, RectF(cx, 22, cw, 36), 28, t.text, true);
-    Text(g, sub, RectF(cx, 58, cw, 20), 13.5f, t.muted);
+static void PageTitle(Graphics& g, float cx, float cw, const wstring& sub, StringTrimming trim = StringTrimmingEllipsisCharacter) {
+    Text(g, sub, RectF(cx, 50, cw, 22), 14, T().muted, false, Left, trim);
 }
-static void ClipTo(Graphics& g, RectF r) { g.SetClip(r); }
 static void Scrollbar(Graphics& g, RectF list, int pos, int maxScroll, float content) {
     if (maxScroll <= 0) return;
     Theme t = T();
@@ -743,72 +805,95 @@ static FbGeometry FbGeom(float W, float H, float ease) {
     return f;
 }
 struct RulesGeometry { RectF card, edit, help; };
-static RulesGeometry RulesGeom(float W, float H) {
+static RulesGeometry RulesGeom(float W, float H) {   // H is the page height (window height minus kOff)
     float cx = kSide + 28, cw = W - cx - 28;
     float helpH = 176;
     RulesGeometry r;
     r.help = RectF(cx, H - 28 - helpH, cw, helpH);
     r.card = RectF(cx, 92, cw, std::max(170.0f, r.help.Y - 16 - 92));
-    r.edit = RectF(cx + 14, r.card.Y + 44, cw - 28, r.card.Height - 44 - 54);
+    r.edit = RectF(cx + 16, r.card.Y + 46, cw - 32, r.card.Height - 46 - 54);
     return r;
 }
 static RectF gList[3];   // scroll areas: review, history, summary
 
 // ------------------------------------------------------------------ pages
-static void NavItem(Graphics& g, Id id, int icon, const wchar_t* label, float y, bool selected) {
+static void DrawerItem(Graphics& g, Id id, int icon, const wstring& label, float y, bool selected, bool enabled = true, bool accent = false) {
     Theme t = T();
-    RectF r(12, y, kSide - 24, 40);
-    float h = Hv(id, 0);
-    if (selected) Fill(g, r, 8, Alpha(t.accent, app.dark ? 46 : 30));
-    else if (h > 0.01f) Fill(g, r, 8, Alpha(t.hotFill, (BYTE)(255 * h)));
-    if (selected) Fill(g, RectF(r.X, r.Y + 9, 3.5f, 22), 2, t.accent);
-    Icon(g, icon, r.X + 14, r.Y + 8, selected ? t.accent : t.muted, 1.0f);
-    Text(g, label, RectF(r.X + 48, r.Y, r.Width - 52, r.Height), 14.5f, selected ? t.text : Mix(t.muted, t.text, 0.5f + 0.5f * h), selected);
-    if (IsFocus(id, 0)) FocusRing(g, r, 8);
-    AddHit(id, r, true);
+    RectF r(8, y, kSide - 16, 48);
+    float h = enabled ? Hv(id, 0) : 0;
+    if (selected) Fill(g, r, 4, Alpha(t.accent, app.dark ? 46 : 30));
+    else if (h > 0.01f) Fill(g, r, 4, Alpha(t.text, (BYTE)(12 * h)));
+    Color c = selected || accent ? t.accent : enabled ? t.text : Disabled(t);
+    Icon(g, icon, r.X + 16, r.Y + 12, selected || accent ? t.accent : enabled ? t.muted : Disabled(t), 1.0f);
+    Text(g, label, RectF(r.X + 52, r.Y, r.Width - 54, r.Height), 13.5f, c, selected || accent, Left);
+    if (IsFocus(id, 0)) FocusRing(g, r, 4);
+    AddHit(id, r, enabled);
 }
-static void DrawSidebar(Graphics& g, float W, float H) {
-    (void)W;
+static void DrawDrawer(Graphics& g, float H) {
     Theme t = T();
     SolidBrush side(t.side);
     g.FillRectangle(&side, 0.0f, 0.0f, kSide, H);
     Pen line(t.border, 1);
     g.DrawLine(&line, kSide, 0.0f, kSide, H);
-    Fill(g, RectF(20, 22, 38, 38), 10, t.accent);
-    FolderIcon(g, 27, 28, 0.85f, t.onAccent);
-    Text(g, L"File Organizer", RectF(68, 20, kSide - 72, 24), 15, t.text, true);
-    Text(g, L"Version " + wstring(APP_VERSION), RectF(68, 40, kSide - 72, 20), 12, t.muted);
+    Fill(g, RectF(16, 16, 40, 40), 8, t.accent);
+    FolderIcon(g, 24, 23, 0.9f, t.onAccent);
+    Text(g, L"File Organizer", RectF(68, 14, kSide - 72, 26), 16, t.text, true);
+    Text(g, L"Version " + wstring(APP_VERSION), RectF(68, 36, kSide - 72, 20), 12, t.muted);
+    g.DrawLine(&line, 0.0f, 76.0f, (float)kSide, 76.0f);
     View base = IsModal(app.view) ? app.under : app.view;
-    NavItem(g, NavOrganize, 20, L"Organize", 92, app.page == Page::Organize);
-    NavItem(g, NavRules, 21, L"Custom rules", 136, app.page == Page::Rules && base == View::Main);
-    NavItem(g, NavHistory, 22, L"History", 180, app.page == Page::History && base == View::Main);
-    NavItem(g, NavSettings, 23, L"Settings", 224, app.page == Page::Settings && base == View::Main);
-
-    RectF fb(12, H - 100, kSide - 24, 38);
-    float fh = Hv(BtnFeedback, 0);
-    if (fh > 0.01f) Fill(g, fb, 8, Alpha(t.hotFill, (BYTE)(255 * fh)));
-    Icon(g, 24, fb.X + 14, fb.Y + 7, t.muted, 1.0f);
-    Text(g, L"Send feedback", RectF(fb.X + 48, fb.Y, fb.Width - 52, fb.Height), 14, t.text);
-    if (IsFocus(BtnFeedback, 0)) FocusRing(g, fb, 8);
-    AddHit(BtnFeedback, fb, true);
-
+    DrawerItem(g, NavOrganize, 20, L"Organize", 92, app.page == Page::Organize);
+    DrawerItem(g, NavRules, 21, L"Custom rules", 140, app.page == Page::Rules && base == View::Main);
+    DrawerItem(g, NavHistory, 22, L"History", 188, app.page == Page::History && base == View::Main);
+    DrawerItem(g, NavSettings, 23, L"Settings", 236, app.page == Page::Settings && base == View::Main);
+    g.DrawLine(&line, 0.0f, H - 128, (float)kSide, H - 128);
+    DrawerItem(g, BtnFeedback, 24, L"Send feedback", H - 120, false);
     wstring label = L"Check for updates";
-    bool en = true, primary = false;
+    int icon = 26;
+    bool en = true, hot = false;
     if (app.upd == App::Upd::Checking) { label = L"Checking\x2026"; en = false; }
-    else if (app.upd == App::Upd::Downloading) { label = L"Downloading " + app.updVersion; en = false; }
-    else if (app.upd == App::Upd::Ready) { label = L"Install update " + app.updVersion; primary = true; }
-    Button(g, BtnUpdate, RectF(16, H - 54, kSide - 32, 38), label, primary, en);
+    else if (app.upd == App::Upd::Downloading) { label = L"Downloading " + app.updVersion; en = false; icon = 25; }
+    else if (app.upd == App::Upd::Ready) { label = L"Install update " + app.updVersion; hot = true; icon = 25; }
+    DrawerItem(g, BtnUpdate, icon, label, H - 68, false, en, hot);
+}
+static void DrawAppBar(Graphics& g, float W, float H, View base) {
+    (void)H;
+    Theme t = T();
+    RectF bar(kSide, 0, W - kSide, kBar);
+    Shadow(g, RectF(bar.X, -10, bar.Width, bar.Height + 10), 0, 4);
+    SolidBrush b(t.bar);
+    g.FillRectangle(&b, bar);
+    if (app.dark) { Pen l(t.border, 1); g.DrawLine(&l, bar.X, kBar, W, kBar); }
+    float x = kSide + 20;
+    if (base == View::Review) {
+        RectF back(kSide + 8, 8, 40, 40);
+        float h = Hv(BtnBack, 0);
+        if (h > 0.01f) { SolidBrush hv(Alpha(t.onBar, (BYTE)(40 * h))); g.FillEllipse(&hv, back); }
+        Icon(g, 27, back.X + 8, back.Y + 8, t.onBar, 1.0f);
+        if (IsFocus(BtnBack, 0)) FocusRing(g, back, 20);
+        AddHit(BtnBack, back, true);
+        x = kSide + 64;
+    }
+    const wchar_t* title = base == View::Review ? L"Review changes" : app.page == Page::Organize ? L"Organize" : app.page == Page::Rules ? L"Custom rules"
+                         : app.page == Page::History ? L"History" : L"Settings";
+    Text(g, title, RectF(x, 0, W - x - 20, kBar), 20, t.onBar, true);
 }
 
+static float ChipW(Graphics& g, const wstring& label, bool selected) { return TextW(g, label, 13.5f) + 26 + (selected ? 22 : 0); }
 static RectF Chip(Graphics& g, Id id, int arg, float x, float y, const wstring& label, bool selected) {
     Theme t = T();
-    float w = TextW(g, label, 13.5f, selected) + 28;
-    RectF r(x, y, w, 32);
+    RectF r(x, y, ChipW(g, label, selected), 32);
     float h = Hv(id, arg);
-    Fill(g, r, 16, selected ? t.accent : Mix(t.card, t.hotFill, h));
-    if (!selected) Stroke(g, r, 16, t.border); else Stroke(g, r, 16, t.accent);
+    Color base = selected ? Mix(t.card, t.accent, app.dark ? 0.32f : 0.16f) : Mix(t.card, t.text, app.dark ? 0.16f : 0.1f);
+    Fill(g, r, 16, Mix(base, t.text, 0.08f * h));
     if (IsFocus(id, arg)) FocusRing(g, r, 16);
-    Text(g, label, r, 13.5f, selected ? t.onAccent : t.text, selected, Center);
+    float tx = r.X + 13;
+    if (selected) {
+        Pen tick(t.accent, 2);
+        PointF pts[] = { { r.X + 11, r.Y + 16.5f }, { r.X + 15, r.Y + 20.5f }, { r.X + 22, r.Y + 11.5f } };
+        g.DrawLines(&tick, pts, 3);
+        tx += 22;
+    }
+    Text(g, label, RectF(tx, r.Y, r.Width - (tx - r.X) - 6, r.Height), 13.5f, selected ? t.accent : t.text, selected, Left, StringTrimmingNone);
     AddHit(id, r, true, arg);
     return r;
 }
@@ -817,18 +902,19 @@ static void DrawOrganize(Graphics& g, float W, float H) {
     Theme t = T();
     float cx = kSide + 28, cw = W - cx - 28;
     Totals s = Sum();
-    PageTitle(g, cx, cw, L"Organize", L"Sort a folder into tidy category folders. Nothing is ever deleted or overwritten.");
+    PageTitle(g, cx, cw, L"Sort a folder into tidy category folders. Nothing is ever deleted or overwritten.");
 
     // folder card
     RectF fc(cx, 92, cw, 128);
     Card(g, fc);
     bool has = !app.folder.empty();
-    Fill(g, RectF(fc.X + 16, fc.Y + 16, 44, 44), 12, Alpha(t.accent, app.dark ? 50 : 30));
-    FolderIcon(g, fc.X + 25, fc.Y + 24, 0.85f, t.accent);
+    SolidBrush av(Alpha(t.accent, app.dark ? 60 : 30));
+    g.FillEllipse(&av, fc.X + 16, fc.Y + 16, 44.0f, 44.0f);
+    FolderIcon(g, fc.X + 26, fc.Y + 27, 0.8f, t.accent);
     float bx = fc.X + fc.Width - 16;
-    float w1 = 138, w2 = 86, w3 = 78;
-    float textW = bx - (w1 + w2 + w3 + 16) - (fc.X + 74) - 8;
-    Text(g, has ? app.folder : L"No folder selected", RectF(fc.X + 74, fc.Y + 16, textW, 24), 15, has ? t.text : t.muted, true, Left, StringTrimmingEllipsisPath);
+    float w1 = 148, w2 = 90, w3 = 80;
+    float textW = bx - (w1 + w2 + w3 + 16) - (fc.X + 74) - 12;
+    Text(g, has ? app.folder : L"No folder selected", RectF(fc.X + 74, fc.Y + 16, textW, 24), 16, has ? t.text : t.muted, true, Left, StringTrimmingEllipsisPath);
     wstring sub;
     Color subc = t.muted;
     if (!has) sub = L"Click Select folder, pick a quick folder below, or drag a folder here.";
@@ -836,18 +922,18 @@ static void DrawOrganize(Graphics& g, float W, float H) {
     else if (!app.scan.error.empty()) { sub = app.scan.error; subc = t.bad; }
     else sub = Files(s.files) + L" \x00B7 " + HumanSize(s.bytes) + (app.scan.folders ? L" \x00B7 " + Num(app.scan.folders) + (app.scan.folders == 1 ? L" subfolder is left alone" : L" subfolders are left alone") : L"");
     Text(g, sub, RectF(fc.X + 74, fc.Y + 40, textW, 22), 13, subc, false, Left, StringTrimmingEllipsisCharacter);
-    Button(g, BtnSelect, RectF(bx - w1 - w2 - w3 - 16, fc.Y + 20, w1, 38), L"Select folder", true);
-    Button(g, BtnRefresh, RectF(bx - w2 - w3 - 8, fc.Y + 20, w2, 38), L"Rescan", false, has && !app.scanning);
-    Button(g, BtnOpen, RectF(bx - w3, fc.Y + 20, w3, 38), L"Open", false, has);
+    Button(g, BtnSelect, RectF(bx - w1 - w2 - w3 - 16, fc.Y + 20, w1, 36), L"Select folder", true);
+    Button(g, BtnRefresh, RectF(bx - w2 - w3 - 8, fc.Y + 20, w2, 36), L"Rescan", false, has && !app.scanning);
+    Button(g, BtnOpen, RectF(bx - w3, fc.Y + 20, w3, 36), L"Open", false, has);
     Pen sep(t.border, 1);
-    g.DrawLine(&sep, fc.X + 16, fc.Y + 76, fc.X + fc.Width - 16, fc.Y + 76);
-    float half = (fc.Width - 32) / 2;
-    Toggle(g, ChkShortcuts, RectF(fc.X + 16, fc.Y + 84, half - 10, 34), L"Include shortcuts (.lnk, .url)", app.opt.includeShortcuts);
-    Toggle(g, ChkMonth, RectF(fc.X + 16 + half, fc.Y + 84, half - 10, 34), L"Sort into month folders", app.opt.byMonth);
+    g.DrawLine(&sep, fc.X, fc.Y + 76, fc.X + fc.Width, fc.Y + 76);
+    float half = fc.Width / 2;
+    Toggle(g, ChkShortcuts, RectF(fc.X + 8, fc.Y + 82, half - 16, 40), L"Include shortcuts (.lnk, .url)", app.opt.includeShortcuts);
+    Toggle(g, ChkMonth, RectF(fc.X + half + 8, fc.Y + 82, half - 16, 40), L"Sort into month folders", app.opt.byMonth);
 
     // quick folders
     float qy = 236;
-    Text(g, L"Quick pick", RectF(cx, qy, 90, 32), 13, t.muted, true);
+    Text(g, L"QUICK PICK", RectF(cx, qy, 90, 32), 12, t.muted, true);
     float qx = cx + 92;
     for (size_t i = 0; i < app.quick.size(); ++i) {
         bool sel = _wcsicmp(app.quick[i].path.c_str(), app.folder.c_str()) == 0;
@@ -863,7 +949,7 @@ static void DrawOrganize(Graphics& g, float W, float H) {
     for (int i = 0; i < 4; ++i) {
         RectF r(cx + i * (sw + gap), sy, sw, 74);
         Card(g, r);
-        Text(g, stats[i].value, RectF(r.X + 16, r.Y + 10, r.Width - 24, 34), 24, stats[i].col, true);
+        Text(g, stats[i].value, RectF(r.X + 16, r.Y + 10, r.Width - 24, 34), 24, stats[i].col, false);
         Text(g, stats[i].label, RectF(r.X + 16, r.Y + 44, r.Width - 24, 20), 12.5f, t.muted);
     }
 
@@ -877,16 +963,16 @@ static void DrawOrganize(Graphics& g, float W, float H) {
         size_t n = s.count[i];
         bool custom = i == kCustom;
         bool enabled = n > 0 || custom;
-        float h = Hv(BtnTile, i + 1);
+        float h = enabled ? Hv(BtnTile, i + 1) : 0;
         Color base = Rgb(kCatColor[i]);
-        Fill(g, r, 10, Mix(t.card, t.hotFill, enabled ? h : 0));
-        Stroke(g, r, 10, enabled && h > 0.5f ? Alpha(base, 160) : t.border);
-        if (IsFocus(BtnTile, i + 1)) FocusRing(g, r, 10);
-        float is = std::min(38.0f, th - 20);
-        RectF ib(r.X + 14, r.Y + (th - is) / 2, is, is);
-        Fill(g, ib, 10, Alpha(base, n ? (app.dark ? 60 : 38) : 22));
-        Icon(g, i, ib.X + (is - 22) / 2, ib.Y + (is - 22) / 2, n ? base : Alpha(t.muted, 150), 22.0f / 24);
-        float tx = ib.X + is + 12;
+        Card(g, r, h > 0.5f ? 4.0f : 1.0f);
+        if (h > 0) Fill(g, r, 4, Alpha(t.text, (BYTE)(10 * h)));
+        if (IsFocus(BtnTile, i + 1)) FocusRing(g, r, 4);
+        float is = std::min(36.0f, th - 20);
+        SolidBrush cb(Alpha(base, n ? (app.dark ? 70 : 40) : 24));
+        g.FillEllipse(&cb, r.X + 14, r.Y + (th - is) / 2, is, is);
+        Icon(g, i, r.X + 14 + (is - 22) / 2, r.Y + (th - is) / 2 + (is - 22) / 2, n ? base : Alpha(t.muted, 150), 22.0f / 24);
+        float tx = r.X + 14 + is + 12;
         const wchar_t* name = custom ? L"Custom rules" : fo::CategoryName(i);
         Text(g, name, RectF(tx, r.Y + th / 2 - 22, r.Width - (tx - r.X) - 8, 22), 14, n || custom ? t.text : t.muted, true);
         wstring line = n ? Files(n) + L" \x00B7 " + HumanSize(s.size[i]) : custom ? (app.opt.rules.empty() ? L"Add rules" : L"No matches") : L"Empty";
@@ -894,27 +980,20 @@ static void DrawOrganize(Graphics& g, float W, float H) {
         AddHit(BtnTile, r, enabled, i + 1);
     }
 
-    // bottom bar
-    SolidBrush bar(Mix(t.bg, t.side, 0.6f));
-    g.FillRectangle(&bar, kSide + 1, barY, W - kSide - 1, H - barY);
-    Pen bl(t.border, 1);
-    g.DrawLine(&bl, kSide + 1, barY, W, barY);
-    int last = LastUndoable();
-    Button(g, BtnUndo, RectF(cx, barY + 17, 150, 42), L"Undo last run", false, last >= 0);
-    float mx = cx + 164, mw = W - 28 - 190 - mx - 12;
+    // bottom row: undo on the left, floating action button on the right
+    Button(g, BtnUndo, RectF(cx, barY + 20, 150, 36), L"Undo last run", false, LastUndoable() >= 0);
+    float mx = cx + 166, mw = W - 28 - 200 - mx - 12;
     if (!app.scan.warning.empty()) Text(g, app.scan.warning, RectF(mx, barY + 8, mw, 60), 12.5f, t.warn, true, Left, StringTrimmingEllipsisWord, true);
     else if (has && !app.scanning && s.move == 0 && app.scan.error.empty()) Text(g, L"Nothing to organize here. This folder is already tidy.", RectF(mx, barY, mw, 76), 13, t.muted);
     else if (s.move) Text(g, L"You review every file before anything moves.", RectF(mx, barY, mw, 76), 13, t.muted);
-    Button(g, BtnOrganize, RectF(W - 28 - 190, barY + 17, 190, 42), L"Organize now", true, has && !app.scanning && s.move > 0);
+    Fab(g, BtnOrganize, RectF(W - 28 - 200, barY + 14, 200, 48), L"Organize now", has && !app.scanning && s.move > 0);
 }
 
 static void DrawReview(Graphics& g, float W, float H) {
     Theme t = T();
     float cx = kSide + 28, cw = W - cx - 28;
     Totals s = Sum();
-    Button(g, BtnBack, RectF(cx, 24, 88, 36), L"Back", false);
-    Text(g, L"Review", RectF(cx + 104, 20, cw - 104, 38), 26, t.text, true);
-    Text(g, app.folder, RectF(cx + 104, 58, cw - 104, 20), 13, t.muted, false, Left, StringTrimmingEllipsisPath);
+    PageTitle(g, cx, cw, app.folder, StringTrimmingEllipsisPath);
 
     // filter chips (wrap to a second row when needed)
     struct F { int id; wstring label; };
@@ -925,50 +1004,52 @@ static void DrawReview(Graphics& g, float W, float H) {
     if (s.skip) fl.push_back({ 13, L"Staying put  " + Num(s.skip) });
     float x = cx, y = 92;
     for (const auto& f : fl) {
-        float w = TextW(g, f.label, 13.5f, true) + 28;
+        bool sel = app.rvFilter == f.id;
+        float w = ChipW(g, f.label, sel);
         if (x + w > cx + cw && x > cx) { x = cx; y += 40; }
-        RectF r = Chip(g, BtnFilter, f.id + 1, x, y, f.label, app.rvFilter == f.id);
+        RectF r = Chip(g, BtnFilter, f.id + 1, x, y, f.label, sel);
         x = r.X + r.Width + 8;
     }
     float ly = y + 46;
     if (!app.scan.warning.empty() && app.rvFilter != 13) {
-        Fill(g, RectF(cx, ly, cw, 42), 8, t.warnBg);
+        Fill(g, RectF(cx, ly, cw, 42), 4, t.warnBg);
         Text(g, app.scan.warning, RectF(cx + 12, ly + 2, cw - 24, 38), 12.5f, t.warn, true, Left, StringTrimmingEllipsisWord, true);
         ly += 52;
     }
     float barY = H - 76;
-    RectF list(cx, ly, cw, barY - 12 - ly);
+    RectF list(cx, ly, cw, barY - 8 - ly);
     gList[0] = list;
     Card(g, list);
     std::vector<int> vis = VisibleItems(app.rvFilter);
-    const float rh = 46;
-    app.scrollMax[0] = std::max(0, (int)(vis.size() * rh - list.Height + 12));
+    const float rh = 48;
+    app.scrollMax[0] = std::max(0, (int)(vis.size() * rh - list.Height + 8));
     app.scroll[0] = std::min(std::max(app.scroll[0], 0), app.scrollMax[0]);
     GraphicsState state = g.Save();
-    ClipTo(g, RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
+    g.SetClip(RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
     if (vis.empty()) Text(g, L"No files here.", list, 14, t.muted, false, Center);
     bool stays = app.rvFilter == 13;
+    Pen div(t.border, 1);
     for (size_t k = (size_t)(app.scroll[0] / rh); k < vis.size(); ++k) {
-        float ry = list.Y + 6 + k * rh - app.scroll[0];
+        float ry = list.Y + 4 + k * rh - app.scroll[0];
         if (ry > list.Y + list.Height) break;
         int i = vis[k];
         const auto& it = app.scan.items[i];
-        RectF row(list.X + 6, ry, list.Width - 12, rh - 2);
+        RectF row(list.X, ry, list.Width, rh);
         bool on = !stays && i < (int)app.excl.size() && !app.excl[i];
         if (!stays) {
             float h = Hv(RowCheck, i + 1);
-            if (h > 0) Fill(g, row, 8, Alpha(t.hotFill, 200));
-            Check(g, RectF(row.X + 10, row.Y + 12, 20, 20), on, IsFocus(RowCheck, i + 1));
+            if (h > 0) { SolidBrush hv(Alpha(t.text, 10)); g.FillRectangle(&hv, row); }
+            Check(g, RectF(row.X + 16, row.Y + 15, 18, 18), on, IsFocus(RowCheck, i + 1));
         }
         int tile = it.folder.empty() ? it.category : kCustom;
-        Icon(g, tile, row.X + 44, row.Y + 10, on || stays ? Rgb(kCatColor[tile]) : Alpha(t.muted, 150), 1.0f);
-        float rightW = stays ? 300.0f : 260.0f;
-        float nx = row.X + 78;
+        Icon(g, tile, row.X + 52, row.Y + 12, on || stays ? Rgb(kCatColor[tile]) : Alpha(t.muted, 150), 1.0f);
+        float rightW = stays ? 300.0f : 270.0f;
+        float nx = row.X + 88;
         Text(g, it.name, RectF(nx, row.Y, row.Width - (nx - row.X) - rightW - 16, row.Height), 14, on || stays ? t.text : t.muted);
         if (stays) {
-            Text(g, it.skipReason, RectF(row.X + row.Width - rightW - 12, row.Y, rightW, row.Height), 12.5f, t.muted, false, Right);
+            Text(g, it.skipReason, RectF(row.X + row.Width - rightW - 16, row.Y, rightW, row.Height), 12.5f, t.muted, false, Right);
         } else {
-            Text(g, HumanSize(it.size), RectF(row.X + row.Width - rightW - 12, row.Y, 78, row.Height), 12.5f, t.muted, false, Right);
+            Text(g, HumanSize(it.size), RectF(row.X + row.Width - rightW - 16, row.Y, 78, row.Height), 12.5f, t.muted, false, Right);
             Color ac = on ? t.accent : t.muted;
             Pen ap(ac, 1.6f);
             ap.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
@@ -981,32 +1062,29 @@ static void DrawReview(Graphics& g, float W, float H) {
             RectF::Intersect(hit, row, RectF(list.X, list.Y, list.Width, list.Height));
             if (hit.Width > 0 && hit.Height > 0) AddHit(RowCheck, hit, true, i + 1);
         }
+        g.DrawLine(&div, row.X + 52, row.Y + rh - 0.5f, row.X + row.Width, row.Y + rh - 0.5f);
     }
     g.Restore(state);
-    Scrollbar(g, list, app.scroll[0], app.scrollMax[0], vis.size() * rh + 12);
+    Scrollbar(g, list, app.scroll[0], app.scrollMax[0], vis.size() * rh + 8);
 
-    // bottom bar
-    SolidBrush bar(Mix(t.bg, t.side, 0.6f));
-    g.FillRectangle(&bar, kSide + 1, barY, W - kSide - 1, H - barY);
-    Pen bl(t.border, 1);
-    g.DrawLine(&bl, kSide + 1, barY, W, barY);
-    LinkText(g, BtnSelAll, RectF(cx, barY + 26, 70, 24), L"Select all", !stays);
-    LinkText(g, BtnSelNone, RectF(cx + 82, barY + 26, 80, 24), L"Select none", !stays);
-    Text(g, Num(s.selected) + L" of " + Files(s.move) + L" selected \x00B7 " + HumanSize(s.selectedBytes), RectF(cx + 180, barY, W - 28 - 210 - cx - 190, 76), 13.5f, t.text);
-    Button(g, BtnMove, RectF(W - 28 - 200, barY + 17, 200, 42), s.selected ? L"Move " + Files(s.selected) : L"Nothing selected", true, s.selected > 0);
+    LinkText(g, BtnSelAll, RectF(cx + 8, barY + 26, 96, 24), L"Select all", !stays);
+    LinkText(g, BtnSelNone, RectF(cx + 128, barY + 26, 120, 24), L"Select none", !stays);
+    Text(g, Num(s.selected) + L" of " + Files(s.move) + L" selected \x00B7 " + HumanSize(s.selectedBytes), RectF(cx + 270, barY, W - 28 - 220 - cx - 280, 76), 13.5f, t.text);
+    Button(g, BtnMove, RectF(W - 28 - 200, barY + 18, 200, 40), s.selected ? L"Move " + Files(s.selected) : L"Nothing selected", true, s.selected > 0);
 }
 
 static void DrawRules(Graphics& g, float W, float H) {
     Theme t = T();
     float cx = kSide + 28, cw = W - cx - 28;
-    PageTitle(g, cx, cw, L"Custom rules", L"Send certain files to a folder of your own. Rules run before the normal categories.");
+    PageTitle(g, cx, cw, L"Send certain files to a folder of your own. Rules run before the normal categories.");
     RulesGeometry G = RulesGeom(W, H);
     Card(g, G.card);
-    Text(g, L"Your rules", RectF(G.card.X + 16, G.card.Y + 8, 200, 32), 14, t.text, true);
+    Text(g, L"Your rules", RectF(G.card.X + 16, G.card.Y + 8, 200, 32), 15, t.text, true);
     Text(g, Num(app.opt.rules.size()) + (app.opt.rules.size() == 1 ? L" rule active" : L" rules active"), RectF(G.card.X + G.card.Width - 216, G.card.Y + 8, 200, 32), 13, t.muted, false, Right);
     RectF box(G.edit.X - 8, G.edit.Y - 6, G.edit.Width + 16, G.edit.Height + 12);
-    Fill(g, box, 8, t.bg);
-    Stroke(g, box, 8, t.border);
+    bool focused = gRules && GetFocus() == gRules;
+    Fill(g, box, 4, app.dark ? Rgb(0x2a2a2a) : Rgb(0xf5f5f5));
+    Stroke(g, box, 4, focused ? t.accent : Mix(t.card, t.text, 0.3f), focused ? 2.0f : 1.0f);
     float sy = G.card.Y + G.card.Height - 46;
     if (app.rulesErrors.empty()) {
         Text(g, app.opt.rules.empty() ? L"Type one rule per line, for example:  invoice => Invoices" : L"All rules look good. Changes apply a moment after you stop typing.",
@@ -1017,7 +1095,7 @@ static void DrawRules(Graphics& g, float W, float H) {
         Text(g, msg, RectF(G.card.X + 16, sy, G.card.Width - 32, 38), 13, t.bad, true, Left, StringTrimmingEllipsisWord, true);
     }
     Card(g, G.help);
-    Text(g, L"How rules work", RectF(G.help.X + 16, G.help.Y + 10, 300, 26), 14, t.text, true);
+    Text(g, L"How rules work", RectF(G.help.X + 16, G.help.Y + 10, 300, 26), 15, t.text, true);
     struct Ex { const wchar_t* rule; const wchar_t* what; } ex[] = {
         { L"invoice => Invoices", L"any file with \"invoice\" in its name" },
         { L"*.psd => Photoshop", L"files ending in .psd" },
@@ -1035,7 +1113,7 @@ static void DrawRules(Graphics& g, float W, float H) {
 static void DrawHistory(Graphics& g, float W, float H) {
     Theme t = T();
     float cx = kSide + 28, cw = W - cx - 28;
-    PageTitle(g, cx, cw, L"History", L"Every run is recorded here. Undo puts files back without overwriting anything.");
+    PageTitle(g, cx, cw, L"Every run is recorded here. Undo puts files back without overwriting anything.");
     size_t files = 0, undone = 0;
     for (const auto& r : app.runs) { files += r.count; if (r.undone) ++undone; }
     float gap = 12, sw = (cw - 2 * gap) / 3;
@@ -1043,122 +1121,99 @@ static void DrawHistory(Graphics& g, float W, float H) {
     for (int i = 0; i < 3; ++i) {
         RectF r(cx + i * (sw + gap), 92, sw, 74);
         Card(g, r);
-        Text(g, st[i].value, RectF(r.X + 16, r.Y + 10, r.Width - 24, 34), 24, t.text, true);
+        Text(g, st[i].value, RectF(r.X + 16, r.Y + 10, r.Width - 24, 34), 24, t.text, false);
         Text(g, st[i].label, RectF(r.X + 16, r.Y + 44, r.Width - 24, 20), 12.5f, t.muted);
     }
     RectF list(cx, 182, cw, H - 28 - 182);
     gList[1] = list;
     Card(g, list);
-    const float rh = 66;
-    app.scrollMax[1] = std::max(0, (int)(app.runs.size() * rh - list.Height + 12));
+    const float rh = 72;
+    app.scrollMax[1] = std::max(0, (int)(app.runs.size() * rh - list.Height + 8));
     app.scroll[1] = std::min(std::max(app.scroll[1], 0), app.scrollMax[1]);
     GraphicsState state = g.Save();
-    ClipTo(g, RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
+    g.SetClip(RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
     if (app.runs.empty()) {
         Text(g, L"No runs yet.", RectF(list.X, list.Y + list.Height / 2 - 30, list.Width, 28), 16, t.text, true, Center);
         Text(g, L"After you organize a folder, the run appears here.", RectF(list.X, list.Y + list.Height / 2, list.Width, 24), 13, t.muted, false, Center);
     }
+    Pen div(t.border, 1);
     for (size_t i = (size_t)(app.scroll[1] / rh); i < app.runs.size(); ++i) {
-        float ry = list.Y + 6 + i * rh - app.scroll[1];
+        float ry = list.Y + 4 + i * rh - app.scroll[1];
         if (ry > list.Y + list.Height) break;
         const auto& r = app.runs[i];
-        RectF row(list.X + 6, ry, list.Width - 12, rh - 4);
-        Fill(g, RectF(row.X + 8, row.Y + 12, 40, 40), 10, Alpha(r.undone ? t.muted : t.accent, app.dark ? 50 : 30));
-        FolderIcon(g, row.X + 16, row.Y + 19, 0.7f, r.undone ? t.muted : t.accent);
-        float bw = r.undone ? 100.0f : 160.0f;
-        Text(g, r.folder, RectF(row.X + 62, row.Y + 8, row.Width - 62 - bw - 16, 24), 14, t.text, true, Left, StringTrimmingEllipsisPath);
-        Text(g, DateText(r.when) + L" \x00B7 " + Files(r.count), RectF(row.X + 62, row.Y + 32, row.Width - 62 - bw - 16, 22), 12.5f, t.muted);
+        RectF row(list.X, ry, list.Width, rh);
+        SolidBrush avb(Alpha(r.undone ? t.muted : t.accent, app.dark ? 60 : 34));
+        g.FillEllipse(&avb, row.X + 16, row.Y + 16, 40.0f, 40.0f);
+        FolderIcon(g, row.X + 25, row.Y + 25, 0.65f, r.undone ? t.muted : t.accent);
+        float bw = r.undone ? 100.0f : 180.0f;
+        Text(g, r.folder, RectF(row.X + 72, row.Y + 12, row.Width - 72 - bw - 16, 24), 14, t.text, true, Left, StringTrimmingEllipsisPath);
+        Text(g, DateText(r.when) + L" \x00B7 " + Files(r.count), RectF(row.X + 72, row.Y + 36, row.Width - 72 - bw - 16, 22), 12.5f, t.muted);
         bool inView = ry + rh > list.Y && ry < list.Y + list.Height;
-        if (r.undone) {
-            RectF c(row.X + row.Width - 96, row.Y + 18, 88, 28);
-            Fill(g, c, 14, Alpha(t.muted, 40));
-            Text(g, L"Undone", c, 12.5f, t.muted, true, Center);
-        } else if (inView) {
-            Button(g, BtnHistUndo, RectF(row.X + row.Width - 160, row.Y + 14, 76, 36), L"Undo", false, true, (int)i + 1);
-            Button(g, BtnHistOpen, RectF(row.X + row.Width - 76, row.Y + 14, 68, 36), L"Open", false, true, (int)i + 1);
+        if (r.undone) Text(g, L"UNDONE", RectF(row.X + row.Width - 96, row.Y, 80, rh), 12.5f, t.muted, true, Right);
+        else if (inView) {
+            Button(g, BtnHistUndo, RectF(row.X + row.Width - 180, row.Y + 18, 82, 36), L"Undo", false, true, (int)i + 1);
+            Button(g, BtnHistOpen, RectF(row.X + row.Width - 90, row.Y + 18, 74, 36), L"Open", false, true, (int)i + 1);
         }
+        g.DrawLine(&div, row.X + 72, row.Y + rh - 0.5f, row.X + row.Width, row.Y + rh - 0.5f);
     }
     g.Restore(state);
-    Scrollbar(g, list, app.scroll[1], app.scrollMax[1], app.runs.size() * rh + 12);
+    Scrollbar(g, list, app.scroll[1], app.scrollMax[1], app.runs.size() * rh + 8);
 }
 
 static void DrawSettings(Graphics& g, float W, float H) {
     (void)H;
     Theme t = T();
     float cx = kSide + 28, cw = W - cx - 28;
-    PageTitle(g, cx, cw, L"Settings", L"Make File Organizer look and behave the way you like.");
-    // appearance
+    PageTitle(g, cx, cw, L"Choose how File Organizer looks and behaves.");
     RectF a(cx, 92, cw, 176);
     Card(g, a);
-    Text(g, L"Appearance", RectF(a.X + 18, a.Y + 12, 300, 26), 15, t.text, true);
-    Text(g, L"Theme", RectF(a.X + 18, a.Y + 48, 110, 34), 13.5f, t.muted);
-    const wchar_t* names[] = { L"Use Windows setting", L"Light", L"Dark" };
-    float sx = a.X + 130;
+    Text(g, L"THEME", RectF(a.X + 16, a.Y + 10, 300, 26), 12, t.muted, true);
+    const wchar_t* names[] = { L"Follow system setting", L"Light", L"Dark" };
     for (int i = 0; i < 3; ++i) {
         Id id = (Id)(ThemeSys + i);
-        float w = TextW(g, names[i], 13.5f, true) + 32;
-        RectF r(sx, a.Y + 48, w, 34);
-        bool sel = app.themeMode == i;
-        Fill(g, r, 8, sel ? t.accent : Mix(t.card, t.hotFill, Hv(id, 0)));
-        if (!sel) Stroke(g, r, 8, t.border);
-        if (IsFocus(id, 0)) FocusRing(g, r, 8);
-        Text(g, names[i], r, 13.5f, sel ? t.onAccent : t.text, sel, Center);
-        AddHit(id, r, true);
-        sx += w + 8;
+        Radio(g, RectF(a.X + 8, a.Y + 40 + i * 42, a.Width - 16, 42), app.themeMode == i, names[i], id, IsFocus(id, 0));
     }
-    Text(g, L"Accent colour", RectF(a.X + 18, a.Y + 108, 110, 34), 13.5f, t.muted);
-    for (int i = 0; i < 6; ++i) {
-        RectF r(a.X + 130 + i * 46, a.Y + 108, 34, 34);
-        Color c = Rgb(app.dark ? kAccentDark[i] : kAccentLight[i]);
-        SolidBrush b(c);
-        g.FillEllipse(&b, r);
-        if (app.accent == i) {
-            Pen ring(t.text, 2);
-            g.DrawEllipse(&ring, RectF(r.X - 4, r.Y - 4, r.Width + 8, r.Height + 8));
-            Pen tick(app.dark ? Rgb(0x101010) : Rgb(0xffffff), 2.2f);
-            PointF pts[] = { { r.X + 9, r.Y + 17.5f }, { r.X + 14.5f, r.Y + 23 }, { r.X + 25, r.Y + 11 } };
-            g.DrawLines(&tick, pts, 3);
-        } else if (Hv(BtnAccent, i + 1) > 0) {
-            Pen ring(Alpha(c, 160), 2);
-            g.DrawEllipse(&ring, RectF(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6));
-        }
-        if (IsFocus(BtnAccent, i + 1)) FocusRing(g, r, 17);
-        AddHit(BtnAccent, r, true, i + 1);
-    }
-    // behaviour
     RectF b(cx, 284, cw, 172);
     Card(g, b);
-    Text(g, L"Behaviour", RectF(b.X + 18, b.Y + 12, 300, 26), 15, t.text, true);
-    Toggle(g, ChkShortcuts, RectF(b.X + 18, b.Y + 48, b.Width - 36, 34), L"Move shortcuts (.lnk, .url) too", app.opt.includeShortcuts);
-    Toggle(g, ChkMonth, RectF(b.X + 18, b.Y + 88, b.Width - 36, 34), L"Sort into month folders, like Images\\2026-12", app.opt.byMonth);
-    Toggle(g, ChkAutoUpdate, RectF(b.X + 18, b.Y + 128, b.Width - 36, 34), L"Check for updates automatically", RegGet(kRegKey, L"AutoUpdate", 1) != 0);
-    // about
+    Text(g, L"BEHAVIOUR", RectF(b.X + 16, b.Y + 10, 300, 26), 12, t.muted, true);
+    Toggle(g, ChkShortcuts, RectF(b.X + 8, b.Y + 40, b.Width - 16, 42), L"Move shortcuts (.lnk, .url) too", app.opt.includeShortcuts);
+    Toggle(g, ChkMonth, RectF(b.X + 8, b.Y + 82, b.Width - 16, 42), L"Sort into month folders, like Images\\2026-12", app.opt.byMonth);
+    Toggle(g, ChkAutoUpdate, RectF(b.X + 8, b.Y + 124, b.Width - 16, 42), L"Check for updates automatically", RegGet(kRegKey, L"AutoUpdate", 1) != 0);
     RectF c(cx, 472, cw, 118);
     Card(g, c);
-    Text(g, L"About", RectF(c.X + 18, c.Y + 12, 300, 26), 15, t.text, true);
-    Text(g, L"File Organizer " + wstring(APP_VERSION) + L"  \x00B7  free and open source (MIT)  \x00B7  works fully offline", RectF(c.X + 18, c.Y + 40, c.Width - 36, 22), 13, t.muted);
-    Button(g, BtnUpdate, RectF(c.X + 18, c.Y + 68, 170, 36), app.upd == App::Upd::Ready ? L"Install update " + app.updVersion : L"Check for updates", app.upd == App::Upd::Ready, app.upd == App::Upd::Idle || app.upd == App::Upd::Ready);
-    Button(g, BtnFeedback, RectF(c.X + 198, c.Y + 68, 150, 36), L"Send feedback", false);
-    Button(g, BtnRepo, RectF(c.X + 358, c.Y + 68, 170, 36), L"Project on GitHub", false, wstring(UPDATE_REPO).size() > 0);
+    Text(g, L"ABOUT", RectF(c.X + 16, c.Y + 10, 300, 26), 12, t.muted, true);
+    Text(g, L"File Organizer " + wstring(APP_VERSION) + L"  \x00B7  free and open source (MIT)  \x00B7  works fully offline", RectF(c.X + 16, c.Y + 36, c.Width - 32, 22), 13, t.muted);
+    Button(g, BtnUpdate, RectF(c.X + 16, c.Y + 68, 180, 36), app.upd == App::Upd::Ready ? L"Install update " + app.updVersion : L"Check for updates", app.upd == App::Upd::Ready, app.upd == App::Upd::Idle || app.upd == App::Upd::Ready);
+    Button(g, BtnFeedback, RectF(c.X + 208, c.Y + 68, 150, 36), L"Send feedback", false);
+    Button(g, BtnRepo, RectF(c.X + 370, c.Y + 68, 180, 36), L"Project on GitHub", false, wstring(UPDATE_REPO).size() > 0);
 }
 
 static void DrawMain(Graphics& g, float W, float H) {
     View base = IsModal(app.view) ? app.under : app.view;
-    DrawSidebar(g, W, H);
-    if (base == View::Review) DrawReview(g, W, H);
-    else switch (app.page) {
-    case Page::Organize: DrawOrganize(g, W, H); break;
-    case Page::Rules: DrawRules(g, W, H); break;
-    case Page::History: DrawHistory(g, W, H); break;
-    case Page::Settings: DrawSettings(g, W, H); break;
+    {
+        GraphicsState st = g.Save();
+        g.TranslateTransform(0, kOff);
+        gOffY = kOff;
+        float ph = H - kOff;
+        if (base == View::Review) DrawReview(g, W, ph);
+        else switch (app.page) {
+        case Page::Organize: DrawOrganize(g, W, ph); break;
+        case Page::Rules: DrawRules(g, W, ph); break;
+        case Page::History: DrawHistory(g, W, ph); break;
+        case Page::Settings: DrawSettings(g, W, ph); break;
+        }
+        g.Restore(st);
+        gOffY = 0;
     }
+    DrawDrawer(g, H);
+    DrawAppBar(g, W, H, base);
 }
 
 // ------------------------------------------------------------------ dialogs
 static void DrawModal(Graphics& g, float W, float H) {
     Theme t = T();
     float ease = 1 - (1 - app.modal) * (1 - app.modal);
-    SolidBrush shade(Color((BYTE)(140 * ease), 0, 0, 0));
+    SolidBrush shade(Color((BYTE)(app.dark ? 150 * ease : 82 * ease), 0, 0, 0));
     g.FillRectangle(&shade, 0.0f, 0.0f, W, H);
     app.hits.clear();
 
@@ -1166,8 +1221,9 @@ static void DrawModal(Graphics& g, float W, float H) {
     float mh = app.view == View::Summary ? std::min(540.0f, H - 40) : app.view == View::Working ? 230 : app.view == View::Message ? 220
              : app.view == View::Feedback ? std::min(540.0f, H - 40) : app.view == View::Sent ? 340 : 270;
     RectF r((W - mw) / 2, (H - mh) / 2 + (1 - ease) * 18, mw, mh);
-    Fill(g, r, 14, t.card);
-    Stroke(g, r, 14, t.border);
+    Shadow(g, r, 4, 24);
+    Fill(g, r, 4, app.dark ? Rgb(0x2c2c2c) : t.card);
+    if (app.dark) Stroke(g, r, 4, t.border);
     float x = r.X + 28, iw = mw - 56, y = r.Y + 22, by = r.Y + r.Height - 58;
 
     if (app.view == View::Message) {
@@ -1192,16 +1248,16 @@ static void DrawModal(Graphics& g, float W, float H) {
             Id id = (Id)(BtnType0 + i);
             RectF c(x + i * (cw + 8), y + 84, cw, 34);
             bool sel = app.fbType == i;
-            Fill(g, c, 8, sel ? t.accent : Mix(t.card, t.hotFill, Hv(id, 0)));
-            if (!sel) Stroke(g, c, 8, t.border);
-            if (IsFocus(id, 0)) FocusRing(g, c, 8);
-            Text(g, names[i], c, 14, sel ? t.onAccent : t.text, sel, Center);
+            Fill(g, c, 4, sel ? Mix(t.card, t.accent, app.dark ? 0.32f : 0.16f) : Mix(Mix(t.card, t.text, 0.08f), t.text, 0.08f * Hv(id, 0)));
+            if (IsFocus(id, 0)) FocusRing(g, c, 4);
+            Text(g, names[i], c, 14, sel ? t.accent : t.text, sel, Center);
             AddHit(id, c, true);
         }
         Text(g, L"Your message", RectF(x, y + 126, 200, 20), 12, t.muted, true);
         Text(g, Num(GetWindowTextLengthW(gEdit)) + L" / 4,000", RectF(x + iw - 150, y + 126, 150, 20), 12, t.muted, false, Right);
-        Fill(g, G.box, 8, t.bg);
-        Stroke(g, G.box, 8, t.border);
+        bool fcs = gEdit && GetFocus() == gEdit;
+        Fill(g, G.box, 4, app.dark ? Rgb(0x2a2a2a) : Rgb(0xf5f5f5));
+        Stroke(g, G.box, 4, fcs ? t.accent : Mix(t.card, t.text, 0.3f), fcs ? 2.0f : 1.0f);
         Check(g, RectF(x, y + 318, 18, 18), app.fbDiag, IsFocus(ChkDiag, 0));
         Text(g, L"Include technical details (app and Windows version, settings, counts from the last run). Never file names or folders.",
              RectF(x + 28, y + 314, iw - 28, 40), 12.5f, t.text, false, Left, StringTrimmingEllipsisWord, true);
@@ -1248,8 +1304,9 @@ static void DrawModal(Graphics& g, float W, float H) {
         wstring name = app.currentName;
         ReleaseSRWLockShared(&app.lock);
         Text(g, name, RectF(x, y + 44, iw, 20), 13, t.muted, false, Left, StringTrimmingEllipsisCharacter);
-        Fill(g, RectF(x, y + 76, iw, 8), 4, t.track);
-        if (app.shownProgress > 0.005f) Fill(g, RectF(x, y + 76, std::max(8.0f, iw * app.shownProgress), 8), 4, t.accent);
+        { SolidBrush tr(Mix(t.card, t.accent, 0.24f)), fg(t.accent);
+          g.FillRectangle(&tr, RectF(x, y + 78, iw, 4));
+          if (app.shownProgress > 0.003f) g.FillRectangle(&fg, RectF(x, y + 78, std::max(4.0f, iw * app.shownProgress), 4)); }
         Text(g, Num(done) + L" of " + Num(total), RectF(x, y + 92, iw, 20), 13, t.text);
         Button(g, BtnStop, RectF(r.X + mw - 148, by, 120, 36), app.cancel ? L"Stopping\x2026" : L"Stop", false, !app.cancel);
     } else {   // Summary
@@ -1263,8 +1320,8 @@ static void DrawModal(Graphics& g, float W, float H) {
         for (int i = 0; i < 3; ++i) {
             RectF b(x + i * (tw + 10), y + 42, tw, 66);
             app.tabs[i] = b;
-            Fill(g, b, 8, app.sumFilter == i ? t.hotFill : t.bg);
-            Stroke(g, b, 8, app.sumFilter == i ? col[i] : t.border, app.sumFilter == i ? 2.0f : 1.0f);
+            Fill(g, b, 4, app.sumFilter == i ? Mix(t.card, col[i], 0.14f) : Mix(t.card, t.text, 0.05f));
+            Stroke(g, b, 4, app.sumFilter == i ? col[i] : t.border, app.sumFilter == i ? 2.0f : 1.0f);
             Text(g, Num(val[i]), RectF(b.X, b.Y + 6, b.Width, 32), 22, col[i], true, Center);
             Text(g, lab[i], RectF(b.X, b.Y + 40, b.Width, 18), 12, t.muted, false, Center);
         }
@@ -1273,14 +1330,14 @@ static void DrawModal(Graphics& g, float W, float H) {
         Text(g, note, RectF(x, y + 114, iw, 20), 12.5f, res.journalOk ? t.muted : t.warn);
         RectF list(x, y + 140, iw, by - y - 154);
         gList[2] = list;
-        Stroke(g, list, 6, t.border);
+        Stroke(g, list, 4, t.border);
         std::vector<const fo::Entry*> rows;
         for (const auto& e : res.entries) if ((int)e.status == app.sumFilter) rows.push_back(&e);
         const float rh = 40;
         app.scrollMax[2] = std::max(0, (int)(rows.size() * rh - list.Height + 8));
         app.scroll[2] = std::min(std::max(app.scroll[2], 0), app.scrollMax[2]);
         GraphicsState state = g.Save();
-        ClipTo(g, RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
+        g.SetClip(RectF(list.X + 1, list.Y + 1, list.Width - 2, list.Height - 2));
         if (rows.empty()) Text(g, L"No files here.", list, 13, t.muted, false, Center);
         for (size_t i = (size_t)(app.scroll[2] / rh); i < rows.size(); ++i) {
             float ry = list.Y + 4 + i * rh - app.scroll[2];
@@ -1344,7 +1401,9 @@ static void SyncEdit() {
     GetClientRect(app.hwnd, &rc);
     float W = rc.right / app.scale, H = rc.bottom / app.scale;
     PlaceEdit(gEdit, app.view == View::Feedback && app.modal >= 1.0f, FbGeom(W, H, 1.0f).edit, true);
-    PlaceEdit(gRules, app.view == View::Main && app.page == Page::Rules, RulesGeom(W, H).edit, false);
+    RectF re = RulesGeom(W, H - kOff).edit;
+    re.Y += kOff;
+    PlaceEdit(gRules, app.view == View::Main && app.page == Page::Rules, re, false);
 }
 
 static void Paint(HDC dc, int pw, int ph) {
@@ -1358,7 +1417,7 @@ static void Paint(HDC dc, int pw, int ph) {
         float W = pw / app.scale, H = ph / app.scale;
         app.hits.clear();
         DrawMain(g, W, H);
-        if (IsModal(app.view)) DrawModal(g, W, H);
+        if (IsModal(app.view)) { gDialog = true; DrawModal(g, W, H); gDialog = false; }
     }
     Graphics screen(dc);
     screen.DrawImage(&back, 0, 0, pw, ph);
@@ -1557,7 +1616,7 @@ static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLOREDIT:
         if ((HWND)lp == gEdit || (HWND)lp == gRules) {
             Theme t = T();
-            Color bg = (HWND)lp == gRules ? t.bg : t.bg;
+            Color bg = app.dark ? Rgb(0x2a2a2a) : Rgb(0xf5f5f5);   // same as the field drawn behind the control
             HDC edc = (HDC)wp;
             SetTextColor(edc, RGB(t.text.GetR(), t.text.GetG(), t.text.GetB()));
             SetBkColor(edc, RGB(bg.GetR(), bg.GetG(), bg.GetB()));
@@ -1625,8 +1684,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     DWORD oldDark = RegGet(kRegKey, L"Dark", 2);
     app.themeMode = (int)RegGet(kRegKey, L"ThemeMode", oldDark == 2 ? 0 : (oldDark ? 2 : 1));
     if (app.themeMode < 0 || app.themeMode > 2) app.themeMode = 0;
-    app.accent = (int)RegGet(kRegKey, L"Accent", 0);
-    if (app.accent < 0 || app.accent > 5) app.accent = 0;
     EvalTheme();
     BOOL anim = TRUE;
     SystemParametersInfoW(0x1042 /*SPI_GETCLIENTAREAANIMATION*/, 0, &anim, 0);
