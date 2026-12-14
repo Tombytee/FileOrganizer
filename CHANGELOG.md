@@ -2,6 +2,12 @@
 
 Add a new "## <version>" section at the top for each release. The GitHub workflow uses it as the release notes.
 
+## 2.2.0
+- **File Organizer for Android.** Every release now also contains `FileOrganizer.apk` next to the Windows installer. Same idea as on Windows: pick a folder (Downloads, DCIM, WhatsApp media, an SD card or any other), review every file, untick what you want to keep, and move. Nothing is deleted or overwritten, duplicate names get a number, and any run can be undone from History.
+- The Android app has the same Material Design 2 look, light and dark themes that follow the phone, month folders, custom rules (`invoice => Invoices`), feedback that opens a prefilled GitHub issue, and self-updates from the latest release (it asks Android for your OK before installing).
+- The Android app needs the "All files access" permission to move files between folders. Android protects the main storage root, `Android/data` and `Android/obb`, so those can't be organized.
+- The Windows app is unchanged apart from the version number, so installed copies will simply update to 2.2.0.
+
 ## 2.1.1
 - The Explorer right-click entry is now just **Organize folder**, so the menu is no longer stretched by a long label. It updates automatically when the new version installs.
 - The logo in the app's left drawer is now the real application icon, so it matches the desktop and taskbar icon.

@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+// One version number for both apps: the VERSION file at the repository root.
+def versionName0 = file('../../VERSION').text.trim()
+def vp = versionName0.tokenize('.').collect { (it.replaceAll(/[^0-9].*/, '') ?: '0') as int }
+while (vp.size() < 3) vp << 0
+def code0 = vp[0] * 10000 + vp[1] * 100 + vp[2]
+
+android {
+    namespace 'io.github.tombytee.fileorganizer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.tombytee.fileorganizer'
+        minSdk 26
+        targetSdk 34
+        versionCode code0
+        versionName versionName0
+        buildConfigField 'String', 'REPO', "\"${project.findProperty('repo') ?: 'Tombytee/FileOrganizer'}\""
+        buildConfigField 'String', 'FEEDBACK_EMAIL', "\"${project.findProperty('feedbackEmail') ?: ''}\""
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../release.keystore')
+            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: 'fileorganizer'
+            keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'fileorganizer'
+            keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: 'fileorganizer'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppLight" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#1976D2</item>
+        <item name="android:colorAccent">#1976D2</item>
+        <item name="android:statusBarColor">#1565C0</item>
+        <item name="android:windowBackground">#FAFAFA</item>
+    </style>
+    <style name="AppDark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#90CAF9</item>
+        <item name="android:colorAccent">#90CAF9</item>
+        <item name="android:statusBarColor">#1F1F1F</item>
+        <item name="android:windowBackground">#121212</item>
+    </style>
+</resources>
