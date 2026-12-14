@@ -64,3 +64,73 @@ jobs:
           if [ -s notes.md ]; then NOTES="--notes-file notes.md"; else NOTES="--generate-notes"; fi
           gh release create "v$VERSION" dist/FileOrganizer-Setup.exe dist/FileOrganizer-Setup.exe.sha256 \
             --target "$GITHUB_SHA" --title "File Organizer $VERSION" $NOTES
+
+  # The Android app. It runs after the Windows job, so a problem here can never stop the Windows release.
+  android:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: yes | sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Use the signing key from repository secrets (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/release.keystore
+            echo "Using the keystore from secrets."
+          else
+            echo "No secret set - using android/release.keystore from the repository."
+          fi
+
+      - name: Check the Android file-moving logic
+        run: |
+          # the engine only works inside /storage (like a phone), so make a pretend one for the test
+          sudo mkdir -p /storage/emulated/0
+          sudo chmod -R 777 /storage
+          mkdir -p /tmp/ejava
+          javac -d /tmp/ejava android/app/src/main/java/io/github/tombytee/fileorganizer/Engine.java android/tests/EngineTest.java
+          java -cp /tmp/ejava EngineTest
+
+      - name: Build the APK
+        env:
+          FEEDBACK_EMAIL: ${{ vars.FEEDBACK_EMAIL }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle -p android assembleRelease -Prepo="${{ github.repository }}" -PfeedbackEmail="$FEEDBACK_EMAIL"
+
+      - name: Name the APK and write its checksum
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/FileOrganizer.apk
+          (cd dist && sha256sum FileOrganizer.apk > FileOrganizer.apk.sha256)
+          cat dist/FileOrganizer.apk.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileOrganizer-Android
+          path: |
+            dist/FileOrganizer.apk
+            dist/FileOrganizer.apk.sha256
+
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(tr -d ' \r\n' < VERSION)
+          gh release upload "v$VERSION" dist/FileOrganizer.apk dist/FileOrganizer.apk.sha256 --clobber
